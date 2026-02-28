@@ -57,14 +57,7 @@ export default function GameCanvas({ players, level, holeNumber, phase, countdow
 
     let raf: number;
     const render = () => {
-      // Update camera
-      if (levelRef.current) {
-        cameraRef.current = updateCamera(
-          cameraRef.current,
-          playersRef.current,
-          levelRef.current.width
-        );
-      }
+      cameraRef.current = updateCamera();
 
       renderFrame(
         ctx,

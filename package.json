@@ -1,7 +1,7 @@
 {
   "name": "desert-golf-multiplayer",
   "version": "0.1.0",
-  "description": "Multiplayer Desert Golf - XDFSKI 2026 Game Jam",
+  "description": "XDF SKI TRIP 2026 - Multiplayer Golf Party Game",
   "main": "server.js",
   "type": "module",
   "scripts": {

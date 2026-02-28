@@ -7,19 +7,17 @@ export const MAX_PLAYERS = 10;
 export const TOTAL_HOLES = 9;
 
 // Physics
-export const GRAVITY = 0.3;
-export const BOUNCE_DAMPING = 0.5;
-export const FRICTION = 0.985;
-export const REST_THRESHOLD = 0.15;
+export const GRAVITY = 0.4;
+export const BOUNCE_DAMPING = 0.45;
+export const FRICTION = 0.98;
+export const REST_THRESHOLD = 0.5;
 export const MAX_POWER = 20;
-export const BALL_RADIUS = 6;
-export const HOLE_RADIUS = 14;
+export const BALL_RADIUS = 8;
+export const HOLE_RADIUS = 16;
 
 // Terrain generation
-export const LEVEL_WIDTH = 3000;
-export const TERRAIN_GROUND_MIN = 500; // min height from bottom
-export const TERRAIN_GROUND_MAX = 800; // max height from bottom
-export const TERRAIN_MARGIN = 200; // flat area at tee and hole
+export const LEVEL_WIDTH = 1920; // fits exactly on screen
+export const TERRAIN_PADDING = 120; // left/right padding for tee and hole
 
 // Server
 export const TICK_RATE = 30; // Hz

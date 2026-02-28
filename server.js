@@ -34,11 +34,11 @@ const COUNTDOWN_SECONDS = 10;
 const RESULTS_SECONDS = 3;
 const MAX_POWER = 20;
 const GRAVITY = 0.3;
-const BOUNCE_DAMPING = 0.5;
-const FRICTION = 0.985;
-const REST_THRESHOLD = 0.15;
-const BALL_RADIUS = 6;
-const HOLE_RADIUS = 14;
+const BOUNCE_DAMPING = 0.45;
+const FRICTION = 0.98;
+const REST_THRESHOLD = 0.5;
+const BALL_RADIUS = 8;
+const HOLE_RADIUS = 16;
 
 // ─── Terrain Generation (same as client) ───
 
@@ -53,63 +53,62 @@ function mulberry32(seed) {
 
 function generateTerrain(seed) {
   const rng = mulberry32(seed);
-  const width = 3000;
+  const width = 1920;
   const heights = new Float64Array(width);
   const canvasH = 1080;
-  const margin = 200;
-  const baseY = canvasH * 0.65;
+  const padding = 120;
 
-  const numLayers = 4 + Math.floor(rng() * 3);
-  const layers = [];
-  for (let i = 0; i < numLayers; i++) {
-    layers.push({
-      amp: 20 + rng() * 80 * (1 / (i + 1)),
-      freq: (0.002 + rng() * 0.008) * (i + 1),
-      phase: rng() * Math.PI * 2,
-    });
+  const minY = canvasH * 0.4;
+  const maxY = canvasH * 0.85;
+
+  // Polygon vertices
+  const numVerts = 6 + Math.floor(rng() * 7);
+  const verts = [];
+
+  const teeEndY = minY + (maxY - minY) * (0.4 + rng() * 0.3);
+  verts.push({ x: 0, y: teeEndY });
+
+  for (let i = 1; i < numVerts - 1; i++) {
+    const t = i / (numVerts - 1);
+    verts.push({ x: t * width, y: minY + rng() * (maxY - minY) });
   }
 
-  const featureX = margin + rng() * (width - 2 * margin);
-  const featureWidth = 200 + rng() * 400;
-  const featureHeight = (rng() > 0.5 ? 1 : -1) * (40 + rng() * 80);
+  const holeEndY = minY + (maxY - minY) * (0.4 + rng() * 0.3);
+  verts.push({ x: width - 1, y: holeEndY });
 
+  verts.sort((a, b) => a.x - b.x);
+
+  // Linear interpolation between vertices
+  let vi = 0;
   for (let x = 0; x < width; x++) {
-    let y = baseY;
-    for (const layer of layers) {
-      y += Math.sin(x * layer.freq + layer.phase) * layer.amp;
-    }
-    const distToFeature = Math.abs(x - featureX);
-    if (distToFeature < featureWidth) {
-      const t = 1 - distToFeature / featureWidth;
-      y -= featureHeight * t * t * (3 - 2 * t);
-    }
-    if (x < margin) {
-      const t = x / margin;
-      const flatY = baseY + 20;
-      y = flatY + (y - flatY) * t * t;
-    }
-    if (x > width - margin) {
-      const t = (width - x) / margin;
-      const flatY = baseY + 20;
-      y = flatY + (y - flatY) * t * t;
-    }
-    y = Math.max(canvasH * 0.3, Math.min(canvasH * 0.85, y));
-    heights[x] = y;
+    while (vi < verts.length - 2 && x >= verts[vi + 1].x) vi++;
+    const v0 = verts[vi];
+    const v1 = verts[vi + 1];
+    const t = v1.x === v0.x ? 0 : (x - v0.x) / (v1.x - v0.x);
+    heights[x] = v0.y + (v1.y - v0.y) * t;
   }
 
-  const teeX = 100;
-  const teeY = heights[teeX] - 1;
-  const holeX = width - 120;
+  const teeX = padding;
+  const flatTeeY = heights[teeX];
+  for (let x = Math.max(0, teeX - 30); x <= Math.min(width - 1, teeX + 30); x++) {
+    heights[x] = flatTeeY;
+  }
+
+  const holeX = width - padding;
+  const flatHoleY = heights[holeX];
+  for (let x = Math.max(0, holeX - 30); x <= Math.min(width - 1, holeX + 30); x++) {
+    heights[x] = flatHoleY;
+  }
 
   for (let x = holeX - HOLE_RADIUS; x <= holeX + HOLE_RADIUS; x++) {
     if (x >= 0 && x < width) {
       const dist = Math.abs(x - holeX) / HOLE_RADIUS;
-      heights[x] = heights[holeX] + (1 - dist * dist) * 4;
+      heights[x] = flatHoleY + (1 - dist * dist) * 5;
     }
   }
   const holeY = heights[holeX];
 
-  return { heights: Array.from(heights), teeX, teeY, holeX, holeY, width };
+  return { heights: Array.from(heights), teeX, teeY: heights[teeX] - 1, holeX, holeY, width };
 }
 
 function getTerrainHeight(heights, x) {
@@ -139,12 +138,23 @@ function stepBall(ball, heights, holeX, holeY, levelWidth) {
 
   let sunk = false;
   let atRest = false;
-  let outOfBounds = false;
 
-  if (x < 0 || x >= levelWidth) {
-    return { ball: { x, y, vx: 0, vy: 0 }, sunk, atRest: true, outOfBounds: true };
+  // Bounce off left/right edges
+  if (x < BALL_RADIUS) {
+    x = BALL_RADIUS;
+    vx = Math.abs(vx) * BOUNCE_DAMPING;
+  } else if (x >= levelWidth - BALL_RADIUS) {
+    x = levelWidth - BALL_RADIUS - 1;
+    vx = -Math.abs(vx) * BOUNCE_DAMPING;
   }
 
+  // Bounce off top
+  if (y < BALL_RADIUS) {
+    y = BALL_RADIUS;
+    vy = Math.abs(vy) * BOUNCE_DAMPING;
+  }
+
+  // Terrain collision
   const terrainY = getTerrainHeight(heights, x);
   if (y >= terrainY - BALL_RADIUS) {
     const { nx, ny } = getTerrainNormal(heights, x);
@@ -165,10 +175,19 @@ function stepBall(ball, heights, holeX, holeY, levelWidth) {
     }
   }
 
+  // Kill tiny velocities
+  if (Math.abs(vx) < 0.05) vx = 0;
+  if (vx === 0 && Math.abs(vy) < 0.1 && y >= terrainY - BALL_RADIUS - 1) {
+    vy = 0;
+    y = terrainY - BALL_RADIUS;
+    atRest = true;
+  }
+
+  // Hole detection
   const distToHole = Math.sqrt((x - holeX) ** 2 + (y - (holeY - BALL_RADIUS)) ** 2);
   if (distToHole < HOLE_RADIUS) {
     const speed = Math.sqrt(vx * vx + vy * vy);
-    if (speed < 8) {
+    if (speed < 10) {
       sunk = true;
       x = holeX;
       y = holeY - BALL_RADIUS;
@@ -177,7 +196,7 @@ function stepBall(ball, heights, holeX, holeY, levelWidth) {
     }
   }
 
-  return { ball: { x, y, vx, vy }, sunk, atRest, outOfBounds };
+  return { ball: { x, y, vx, vy }, sunk, atRest, outOfBounds: false };
 }
 
 // ─── Room & Game State ───
@@ -507,12 +526,6 @@ function gameTick(roomId) {
       player.ball = result.ball;
       player.atRest = result.atRest;
 
-      if (result.outOfBounds) {
-        // Reset to tee
-        player.ball = { x: level.teeX, y: level.teeY, vx: 0, vy: 0 };
-        player.atRest = true;
-      }
-
       if (result.sunk && !player.sunk) {
         player.sunk = true;
         player.atRest = true;
@@ -600,6 +613,7 @@ function gameTick(roomId) {
           sunk: player.sunk,
           atRest: player.atRest,
           shotCount: player.shotCount,
+          scores: player.scores,
         };
       }
 
@@ -684,7 +698,8 @@ wss.on('connection', (ws, req) => {
       room.participants.set(id, ws);
 
       // If game exists, add player to it (or re-add on reconnect)
-      if (room.game && !room.game.players[id]) {
+      const isNewMidGame = room.game && !room.game.players[id] && role !== 'host';
+      if (room.game && !room.game.players[id] && role !== 'host') {
         const colorIdx = Object.keys(room.game.players).length;
         room.game.players[id] = createPlayer(id, username, colorIdx);
         if (room.game.level) {
@@ -693,6 +708,10 @@ wss.on('connection', (ws, req) => {
             y: room.game.level.teeY,
             vx: 0, vy: 0,
           };
+          // Backfill scores for holes already played
+          for (let h = 1; h < room.game.holeNumber; h++) {
+            room.game.players[id].scores.push(0); // 0 = didn't play
+          }
         }
       }
 
@@ -710,6 +729,31 @@ wss.on('connection', (ws, req) => {
         players: playerList,
         gamePhase: room.game?.phase || 'lobby',
       }));
+
+      // Send current level + state to mid-game joiners so they can start playing
+      if (room.game && room.game.level && room.game.phase !== 'lobby') {
+        const level = room.game.level;
+        const step = 4;
+        const downsampled = [];
+        for (let i = 0; i < level.heights.length; i += step) {
+          downsampled.push(Math.round(level.heights[i] * 10) / 10);
+        }
+        ws.send(JSON.stringify({
+          type: 'game:level',
+          level: {
+            seed: 0,
+            terrain: downsampled,
+            terrainStep: step,
+            teeX: level.teeX,
+            teeY: level.teeY,
+            holeX: level.holeX,
+            holeY: level.holeY,
+            width: level.width,
+          },
+          holeNumber: room.game.holeNumber,
+          totalHoles: TOTAL_HOLES,
+        }));
+      }
 
       broadcastToRoom(roomId, {
         type: 'player:joined',
@@ -857,7 +901,7 @@ process.on('SIGINT', shutdown);
 server.listen(PORT, () => {
   console.log(`
 ╔═══════════════════════════════════════════════════╗
-║  Desert Golf Multiplayer - XDFSKI 2026            ║
+║  XDF SKI TRIP 2026                                ║
 ╠═══════════════════════════════════════════════════╣
 ║  Server:    http://localhost:${PORT}                ║
 ║  WebSocket: ws://localhost:${PORT}                  ║

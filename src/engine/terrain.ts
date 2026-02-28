@@ -1,4 +1,4 @@
-import { LEVEL_WIDTH, CANVAS_HEIGHT, TERRAIN_MARGIN, HOLE_RADIUS } from '../core/constants';
+import { LEVEL_WIDTH, CANVAS_HEIGHT, TERRAIN_PADDING, HOLE_RADIUS } from '../core/constants';
 
 // Seeded PRNG (mulberry32)
 function mulberry32(seed: number) {
@@ -19,74 +19,73 @@ export interface TerrainData {
   width: number;
 }
 
+/**
+ * Desert-Golf-style polygon terrain.
+ * Generates 6-12 random vertices across the level width,
+ * then linearly interpolates between them for a jagged, angular look.
+ */
 export function generateTerrain(seed: number): TerrainData {
   const rng = mulberry32(seed);
   const width = LEVEL_WIDTH;
   const heights = new Float64Array(width);
 
-  // Base height (distance from top — higher number = lower on screen)
-  const baseY = CANVAS_HEIGHT * 0.65;
+  // Y range for terrain vertices (screen coordinates, higher = lower on screen)
+  const minY = CANVAS_HEIGHT * 0.4;
+  const maxY = CANVAS_HEIGHT * 0.85;
 
-  // Generate layered sine waves for terrain
-  const numLayers = 4 + Math.floor(rng() * 3);
-  const layers: { amp: number; freq: number; phase: number }[] = [];
-  for (let i = 0; i < numLayers; i++) {
-    layers.push({
-      amp: 20 + rng() * 80 * (1 / (i + 1)),
-      freq: (0.002 + rng() * 0.008) * (i + 1),
-      phase: rng() * Math.PI * 2,
-    });
+  // Generate polygon vertices
+  const numVerts = 6 + Math.floor(rng() * 7); // 6–12 vertices
+  const verts: { x: number; y: number }[] = [];
+
+  // First vertex — left edge, relatively flat for the tee
+  const teeY = minY + (maxY - minY) * (0.4 + rng() * 0.3);
+  verts.push({ x: 0, y: teeY });
+
+  // Interior vertices — spread across the level
+  for (let i = 1; i < numVerts - 1; i++) {
+    const t = i / (numVerts - 1);
+    const x = t * width;
+    const y = minY + rng() * (maxY - minY);
+    verts.push({ x, y });
   }
 
-  // Add a hill or valley feature
-  const featureX = TERRAIN_MARGIN + rng() * (width - 2 * TERRAIN_MARGIN);
-  const featureWidth = 200 + rng() * 400;
-  const featureHeight = (rng() > 0.5 ? 1 : -1) * (40 + rng() * 80);
+  // Last vertex — right edge, for the hole
+  const holeEndY = minY + (maxY - minY) * (0.4 + rng() * 0.3);
+  verts.push({ x: width - 1, y: holeEndY });
 
+  // Sort by x (should already be sorted, but just in case)
+  verts.sort((a, b) => a.x - b.x);
+
+  // Linear interpolation between vertices → polygon terrain
+  let vi = 0;
   for (let x = 0; x < width; x++) {
-    let y = baseY;
-
-    // Sum sine layers
-    for (const layer of layers) {
-      y += Math.sin(x * layer.freq + layer.phase) * layer.amp;
-    }
-
-    // Feature bump/valley
-    const distToFeature = Math.abs(x - featureX);
-    if (distToFeature < featureWidth) {
-      const t = 1 - distToFeature / featureWidth;
-      y -= featureHeight * t * t * (3 - 2 * t); // smoothstep
-    }
-
-    // Flatten tee area (left margin)
-    if (x < TERRAIN_MARGIN) {
-      const t = x / TERRAIN_MARGIN;
-      const flatY = baseY + 20;
-      y = flatY + (y - flatY) * t * t;
-    }
-
-    // Flatten hole area (right side)
-    if (x > width - TERRAIN_MARGIN) {
-      const t = (width - x) / TERRAIN_MARGIN;
-      const flatY = baseY + 20;
-      y = flatY + (y - flatY) * t * t;
-    }
-
-    // Clamp to reasonable range
-    y = Math.max(CANVAS_HEIGHT * 0.3, Math.min(CANVAS_HEIGHT * 0.85, y));
-
-    heights[x] = y;
+    while (vi < verts.length - 2 && x >= verts[vi + 1].x) vi++;
+    const v0 = verts[vi];
+    const v1 = verts[vi + 1];
+    const t = v1.x === v0.x ? 0 : (x - v0.x) / (v1.x - v0.x);
+    heights[x] = v0.y + (v1.y - v0.y) * t;
   }
 
-  const teeX = 100;
-  const teeY = heights[teeX] - 1;
+  // Tee position — flat area on the left
+  const teeX = TERRAIN_PADDING;
+  // Flatten a small zone around the tee
+  const flatTeeY = heights[teeX];
+  for (let x = Math.max(0, teeX - 30); x <= Math.min(width - 1, teeX + 30); x++) {
+    heights[x] = flatTeeY;
+  }
 
-  const holeX = width - 120;
-  // Create a small cup at the hole position
+  // Hole position — flat area on the right
+  const holeX = width - TERRAIN_PADDING;
+  const flatHoleY = heights[holeX];
+  for (let x = Math.max(0, holeX - 30); x <= Math.min(width - 1, holeX + 30); x++) {
+    heights[x] = flatHoleY;
+  }
+
+  // Cut a small cup at the hole
   for (let x = holeX - HOLE_RADIUS; x <= holeX + HOLE_RADIUS; x++) {
     if (x >= 0 && x < width) {
       const dist = Math.abs(x - holeX) / HOLE_RADIUS;
-      heights[x] = heights[holeX] + (1 - dist * dist) * 4; // slight dip
+      heights[x] = flatHoleY + (1 - dist * dist) * 5;
     }
   }
   const holeY = heights[holeX];
@@ -94,7 +93,7 @@ export function generateTerrain(seed: number): TerrainData {
   return {
     heights: Array.from(heights),
     teeX,
-    teeY,
+    teeY: heights[teeX] - 1,
     holeX,
     holeY,
     width,
@@ -116,7 +115,6 @@ export function getTerrainNormal(heights: number[], x: number): { nx: number; ny
   const x1 = Math.min(heights.length - 1, Math.floor(x) + 1);
   const dy = heights[x1] - heights[x0];
   const dx = x1 - x0;
-  // Normal is perpendicular to surface tangent, pointing "up" (negative y in screen coords)
   const len = Math.sqrt(dx * dx + dy * dy);
   return { nx: -dy / len, ny: -dx / len };
 }
