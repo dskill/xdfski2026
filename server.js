@@ -43,16 +43,19 @@ const HOLE_RADIUS = 16;
 
 // ─── Ski Mode Constants ───
 const SKI_CAMERA_SPEED = 6;          // constant downhill camera scroll per tick
-const SKI_MAX_LATERAL_SPEED = 6;     // max left/right speed from full analog tilt
-const SKI_SPEED_VARIANCE = 2;        // how much faster/slower than camera player can go
-const SKI_LERP = 0.12;              // smoothing factor for velocity toward target
+const SKI_MAX_LATERAL_SPEED = 10;    // max left/right speed from full analog tilt
+const SKI_SPEED_VARIANCE = 3;        // how much faster/slower than camera player can go
+const SKI_LERP = 0.20;              // smoothing factor — snappier response
 const SKI_WIPEOUT_TICKS = 45;
 const SKI_COURSE_WIDTH = 1920;
 const SKI_OBSTACLE_BAND = 400;
-const SKI_DISTANCE_LIMIT = 50000;
-const SKI_YETI_SPAWN = 12000;
-const SKI_YETI_SPEED = 16;
+const SKI_GAME_DURATION = 60 * 30;   // 1 minute at 30 ticks/sec = 1800 ticks
+const SKI_YETI_LEAD_TIME = 15 * 30;  // yeti appears 15 seconds before end
+const SKI_YETI_SPEED = 14;
 const SKI_YETI_SPAWN_OFFSET = 120;
+const SKI_CRASH_PENALTY = 50;        // points lost per crash
+const SKI_TRICK_TICKS = 30;          // duration of trick animation after jump
+const SKI_TRICK_POINTS = 100;        // points earned per trick
 const CANVAS_HEIGHT = 1080;
 const DEFAULT_SPRITE_URL = '/generated/default-sprite.png';
 
@@ -798,8 +801,11 @@ function startSki(room) {
     cameraY: 0,
     obstacles: [],
     yeti: null,
-    obstacleGenY: 800, // start generating obstacles well ahead (give players room to build speed)
+    yetiState: 'idle', // 'idle' | 'chasing' | 'fleeing'
+    yetiTarget: null,
+    obstacleGenY: 800,
     rng: mulberry32(Date.now()),
+    tickCount: 0,
   };
 
   playerIds.forEach((id, i) => {
@@ -808,12 +814,13 @@ function startSki(room) {
     player.y = 100;
     player.vx = 0;
     player.vy = SKI_CAMERA_SPEED;
-    player.targetVx = 0;   // target lateral velocity from analog input
-    player.targetVy = SKI_CAMERA_SPEED; // target downhill velocity
+    player.targetVx = 0;
+    player.targetVy = SKI_CAMERA_SPEED;
     player.alive = true;
     player.distance = 0;
     player.wipeoutTimer = 0;
-    // Assign default sprite if player has none
+    player.score = 0;
+    player.trickTimer = 0;  // > 0 means doing a trick (from jump)
     if (!player.spriteUrl) {
       player.spriteUrl = DEFAULT_SPRITE_URL;
     }
@@ -829,16 +836,16 @@ function startSki(room) {
 
 function generateObstacleBand(ski, y) {
   const rng = ski.rng;
-  const count = 1 + Math.floor(rng() * 2); // 1-2 obstacles per band (fewer)
+  const count = 1 + Math.floor(rng() * 3); // 1-3 obstacles per band
   for (let i = 0; i < count; i++) {
     const roll = rng();
     let type, w, h;
-    if (roll < 0.35) {
-      type = 'tree'; w = 90; h = 90; // 3x bigger trees
-    } else if (roll < 0.70) {
+    if (roll < 0.30) {
+      type = 'tree'; w = 90; h = 90;
+    } else if (roll < 0.50) {
       type = 'rock'; w = 25; h = 25;
     } else {
-      type = 'jump'; w = 40; h = 20;
+      type = 'jump'; w = 70; h = 70; // jumps are common and large like trees
     }
     ski.obstacles.push({
       type,
@@ -856,16 +863,22 @@ function skiTick(roomId) {
   const ski = game.ski;
   if (!ski) return;
 
+  // Tick counter and time remaining
+  ski.tickCount++;
+  const timeRemaining = Math.max(0, SKI_GAME_DURATION - ski.tickCount);
+
   // Constant camera scroll
   ski.cameraY += SKI_CAMERA_SPEED;
 
-  // Step physics for each player (no elimination)
+  // Step physics for each player
   for (const player of Object.values(game.players)) {
     if (!player.alive) continue;
 
+    // Tick down trick timer
+    if (player.trickTimer > 0) player.trickTimer--;
+
     if (player.wipeoutTimer > 0) {
       player.wipeoutTimer--;
-      // During wipeout, drift at camera speed, bleed off lateral
       player.vy = SKI_CAMERA_SPEED;
       player.vx *= 0.9;
       player.targetVx = 0;
@@ -884,7 +897,7 @@ function skiTick(roomId) {
     if (player.x < 0) { player.x = 0; player.vx = 0; }
     if (player.x > SKI_COURSE_WIDTH) { player.x = SKI_COURSE_WIDTH; player.vx = 0; }
 
-    // Clamp player to stay on screen (never go off top or bottom)
+    // Clamp player to stay on screen
     const topBound = ski.cameraY + 40;
     const bottomBound = ski.cameraY + CANVAS_HEIGHT - 40;
     if (player.y < topBound) {
@@ -897,6 +910,11 @@ function skiTick(roomId) {
     }
 
     player.distance = Math.floor(player.y);
+
+    // Accumulate score: 1 point per tick while alive and not wiped out
+    if (player.wipeoutTimer === 0) {
+      player.score += 1;
+    }
   }
 
   // Generate obstacles ahead of camera
@@ -911,26 +929,26 @@ function skiTick(roomId) {
     if (!player.alive || player.wipeoutTimer > 0) continue;
 
     for (const obs of ski.obstacles) {
-      // Only check nearby obstacles
       if (Math.abs(obs.y - player.y) > collisionRange) continue;
 
-      // AABB overlap (player hitbox ~10x10 centered — half-size player)
-      const pw = 10, ph = 10;
+      const pw = 15, ph = 15;
       const px = player.x - pw / 2, py = player.y - ph / 2;
       const ox = obs.x - obs.w / 2, oy = obs.y - obs.h / 2;
 
       if (px < ox + obs.w && px + pw > ox && py < oy + obs.h && py + ph > oy) {
         if (obs.type === 'jump') {
-          // Jump ramp: boost speed
-          player.vy += 5;
-          if (player.vy > SKI_MAX_SPEED) player.vy = SKI_MAX_SPEED;
+          // Jump: start trick animation, award points
+          if (player.trickTimer <= 0) {
+            player.trickTimer = SKI_TRICK_TICKS;
+            player.score += SKI_TRICK_POINTS;
+          }
         } else {
-          // Tree or rock: wipeout
+          // Tree or rock: wipeout + point penalty
           player.wipeoutTimer = SKI_WIPEOUT_TICKS;
           player.vx = 0;
-          player.vy = 1;
+          player.vy = SKI_CAMERA_SPEED;
+          player.score = Math.max(0, player.score - SKI_CRASH_PENALTY);
         }
-        // Remove obstacle after collision to prevent repeated hits
         obs.hit = true;
       }
     }
@@ -942,17 +960,19 @@ function skiTick(roomId) {
   // Prune obstacles far behind camera
   ski.obstacles = ski.obstacles.filter(o => o.y > ski.cameraY - 200);
 
-  // Yeti logic
-  const maxDistance = Math.max(...Object.values(game.players).filter(p => p.alive).map(p => p.distance));
-  if (maxDistance > SKI_YETI_SPAWN && !ski.yeti) {
+  // Yeti logic — spawns 15s before end, knocks over closest player then flees
+  if (timeRemaining <= SKI_YETI_LEAD_TIME && !ski.yeti) {
     ski.yeti = { x: SKI_COURSE_WIDTH / 2, y: ski.cameraY + SKI_YETI_SPAWN_OFFSET };
+    ski.yetiState = 'chasing';
+    ski.yetiTarget = null;
     console.log(`[SKI] Yeti spawned!`);
   }
 
   if (ski.yeti) {
-    const aliveNow = Object.values(game.players).filter(p => p.alive);
-    if (aliveNow.length > 0) {
-      // Find nearest alive player
+    const aliveNow = Object.values(game.players).filter(p => p.alive && p.wipeoutTimer === 0);
+
+    if (ski.yetiState === 'chasing' && aliveNow.length > 0) {
+      // Find nearest player
       let nearest = aliveNow[0];
       let nearestDist = Infinity;
       for (const p of aliveNow) {
@@ -960,29 +980,53 @@ function skiTick(roomId) {
         if (d < nearestDist) { nearest = p; nearestDist = d; }
       }
 
-      // Move toward nearest player
-      const yetiSpeed = SKI_YETI_SPEED;
+      // Move toward nearest
       const dx = nearest.x - ski.yeti.x;
       const dy = nearest.y - ski.yeti.y;
       const dist = Math.sqrt(dx * dx + dy * dy);
       if (dist > 0) {
-        ski.yeti.x += (dx / dist) * yetiSpeed;
-        ski.yeti.y += (dy / dist) * yetiSpeed;
+        ski.yeti.x += (dx / dist) * SKI_YETI_SPEED;
+        ski.yeti.y += (dy / dist) * SKI_YETI_SPEED;
       }
 
-      // Check if yeti catches a player
+      // Check if yeti reaches a player — knock them over, then flee
       for (const p of aliveNow) {
         const d = Math.sqrt((p.x - ski.yeti.x) ** 2 + (p.y - ski.yeti.y) ** 2);
         if (d < 40) {
-          p.alive = false;
-          console.log(`[SKI] ${p.name} caught by the yeti!`);
+          p.wipeoutTimer = SKI_WIPEOUT_TICKS;
+          p.vx = 0;
+          p.vy = SKI_CAMERA_SPEED;
+          p.score = Math.max(0, p.score - SKI_CRASH_PENALTY);
+          ski.yetiState = 'fleeing';
+          console.log(`[SKI] Yeti knocked over ${p.name}!`);
+          break;
         }
       }
+    } else if (ski.yetiState === 'fleeing') {
+      // Run off screen to the top
+      ski.yeti.y -= SKI_YETI_SPEED * 1.5;
+      if (ski.yeti.y < ski.cameraY - 200) {
+        // Gone — reset so it can come back and target someone else
+        ski.yeti = null;
+        ski.yetiState = 'idle';
+      }
+    }
+
+    // Keep yeti on screen vertically while chasing
+    if (ski.yeti && ski.yetiState === 'chasing') {
+      if (ski.yeti.y < ski.cameraY) ski.yeti.y = ski.cameraY;
+      if (ski.yeti.y > ski.cameraY + CANVAS_HEIGHT) ski.yeti.y = ski.cameraY + CANVAS_HEIGHT;
     }
   }
 
-  // Win condition: distance limit only
-  if (maxDistance > SKI_DISTANCE_LIMIT) {
+  // Respawn yeti if it fled and game still has time (allow multiple attacks)
+  if (!ski.yeti && timeRemaining > 0 && timeRemaining <= SKI_YETI_LEAD_TIME && ski.yetiState === 'idle') {
+    ski.yeti = { x: Math.random() * SKI_COURSE_WIDTH, y: ski.cameraY + SKI_YETI_SPAWN_OFFSET };
+    ski.yetiState = 'chasing';
+  }
+
+  // Game over: time's up
+  if (timeRemaining <= 0) {
     endSkiGame(room);
     return;
   }
@@ -1003,6 +1047,8 @@ function skiTick(roomId) {
       alive: player.alive,
       distance: player.distance,
       wipeoutTimer: player.wipeoutTimer,
+      trickTimer: player.trickTimer,
+      score: player.score,
       name: player.name,
       color: player.color,
       spriteUrl: player.spriteUrl,
@@ -1015,6 +1061,7 @@ function skiTick(roomId) {
     obstacles: visibleObstacles.map(o => ({ type: o.type, x: o.x, y: o.y })),
     yeti: ski.yeti ? { x: ski.yeti.x, y: ski.yeti.y } : null,
     cameraY: ski.cameraY,
+    timeRemaining: Math.ceil(timeRemaining / 30), // send as seconds
   });
 }
 
@@ -1022,8 +1069,8 @@ function endSkiGame(room) {
   room.game.phase = 'game_over';
 
   const standings = Object.values(room.game.players)
-    .map(p => ({ id: p.id, name: p.name, color: p.color, distance: p.distance }))
-    .sort((a, b) => b.distance - a.distance); // higher distance = better
+    .map(p => ({ id: p.id, name: p.name, color: p.color, score: p.score }))
+    .sort((a, b) => b.score - a.score); // higher score = better
 
   broadcastToRoom(room.id, {
     type: 'game:ski-over',

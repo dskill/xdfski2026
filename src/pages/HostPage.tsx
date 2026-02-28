@@ -74,8 +74,8 @@ export default function HostPage({ testMode = false }: Props) {
         setSkiState(msg as unknown as SkiState);
       }),
       addHandler('game:ski-over', (msg) => {
-        const standings = (msg.standings as { id: string; name: string; color: string; distance: number }[])
-          .map(s => ({ ...s, total: s.distance, scores: [s.distance] }));
+        const standings = (msg.standings as { id: string; name: string; color: string; score: number }[])
+          .map(s => ({ ...s, total: s.score, scores: [s.score] }));
         setGameOverStandings(standings);
         setGamePhase('game_over');
       }),

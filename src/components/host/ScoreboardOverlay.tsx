@@ -3,6 +3,15 @@ interface Props {
   onRestart: () => void;
 }
 
+function placeLabel(i: number): string {
+  if (i === 0) return '1st';
+  if (i === 1) return '2nd';
+  if (i === 2) return '3rd';
+  return `${i + 1}th`;
+}
+
+const PLACE_EMOJI = ['🥇', '🥈', '🥉'];
+
 export default function ScoreboardOverlay({ standings, onRestart }: Props) {
   return (
     <div className="absolute inset-0 bg-black/85 flex items-center justify-center">
@@ -20,13 +29,14 @@ export default function ScoreboardOverlay({ standings, onRestart }: Props) {
             >
               <div className="flex items-center gap-4">
                 <span className="text-3xl">
-                  {i === 0 ? '1st' : i === 1 ? '2nd' : i === 2 ? '3rd' : `${i + 1}th`}
+                  {PLACE_EMOJI[i] || placeLabel(i)}
                 </span>
                 <div>
                   <p className="font-bold text-lg" style={{ color: p.color }}>{p.name}</p>
+                  <p className="text-white/40 text-sm">{placeLabel(i)} place</p>
                 </div>
               </div>
-              <span className="text-3xl font-bold text-white">{Math.floor(p.total)}m</span>
+              <span className="text-3xl font-bold text-white">{Math.floor(p.total)} pts</span>
             </div>
           ))}
         </div>

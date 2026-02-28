@@ -10,6 +10,8 @@ export interface SkiPlayer {
   alive: boolean;
   distance: number;
   wipeoutTimer: number;
+  trickTimer: number;
+  score: number;
   name: string;
   color: string;
   spriteUrl: string | null;
@@ -26,6 +28,7 @@ export interface SkiState {
   obstacles: SkiObstacle[];
   yeti: { x: number; y: number } | null;
   cameraY: number;
+  timeRemaining: number;
 }
 
 // Procedural snow dots (fixed seed for stability)
@@ -33,7 +36,7 @@ const snowDots: { x: number; y: number; size: number }[] = [];
 for (let i = 0; i < 200; i++) {
   snowDots.push({
     x: ((i * 7919 + 42) % CANVAS_WIDTH),
-    y: ((i * 6271 + 13) % 2000), // tiling pattern over 2000px
+    y: ((i * 6271 + 13) % 2000),
     size: (i % 3) + 1,
   });
 }
@@ -48,7 +51,6 @@ export function renderSkiFrame(
   ctx.clearRect(0, 0, w, h);
 
   if (!state) {
-    // Waiting screen
     const grad = ctx.createLinearGradient(0, 0, 0, h);
     grad.addColorStop(0, '#87CEEB');
     grad.addColorStop(1, '#E8F4FD');
@@ -61,18 +63,18 @@ export function renderSkiFrame(
     return;
   }
 
-  const { players, obstacles, yeti, cameraY } = state;
+  const { players, obstacles, yeti, cameraY, timeRemaining } = state;
 
   // ── Snow background ──
   const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0, '#87CEEB'); // sky blue at top
+  grad.addColorStop(0, '#87CEEB');
   grad.addColorStop(0.15, '#B0D4E8');
-  grad.addColorStop(0.2, '#E8F4FD'); // snow white
+  grad.addColorStop(0.2, '#E8F4FD');
   grad.addColorStop(1, '#F0F8FF');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // Snow texture dots (parallax with camera)
+  // Snow texture dots
   ctx.fillStyle = 'rgba(200, 210, 220, 0.4)';
   for (const dot of snowDots) {
     const screenY = ((dot.y - cameraY * 0.3) % 2000 + 2000) % 2000;
@@ -81,7 +83,6 @@ export function renderSkiFrame(
     }
   }
 
-  // ── Trail marks (subtle ski tracks) ──
   ctx.strokeStyle = 'rgba(180, 200, 220, 0.3)';
   ctx.lineWidth = 2;
 
@@ -89,8 +90,7 @@ export function renderSkiFrame(
   for (const obs of obstacles) {
     const screenX = obs.x;
     const screenY = obs.y - cameraY;
-
-    if (screenY < -50 || screenY > h + 50) continue;
+    if (screenY < -100 || screenY > h + 100) continue;
 
     if (obs.type === 'tree') {
       drawTree(ctx, screenX, screenY);
@@ -106,34 +106,38 @@ export function renderSkiFrame(
   for (const player of playerList) {
     const screenX = player.x;
     const screenY = player.y - cameraY;
-
     if (screenY < -100 || screenY > h + 100) continue;
-
-    if (!player.alive) {
-      // Dead marker
-      ctx.fillStyle = 'rgba(255, 0, 0, 0.3)';
-      ctx.font = 'bold 20px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('X', screenX, screenY);
-      continue;
-    }
 
     // Wipeout tumble effect
     if (player.wipeoutTimer > 0) {
       ctx.save();
       ctx.translate(screenX, screenY);
       ctx.rotate((player.wipeoutTimer * 0.3));
-      drawSkier(ctx, 0, 0, player, true);
+      drawSkier(ctx, 0, 0, player);
       ctx.restore();
+    } else if (player.trickTimer > 0) {
+      // Trick animation: cycle through frames, scale up to show "air"
+      const trickScale = 1.0 + 0.4 * Math.sin((player.trickTimer / 30) * Math.PI);
+      ctx.save();
+      ctx.translate(screenX, screenY);
+      ctx.scale(trickScale, trickScale);
+      drawSkierTrick(ctx, 0, 0, player);
+      ctx.restore();
+      // "TRICK!" text
+      ctx.fillStyle = '#FFD700';
+      ctx.font = 'bold 18px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('+100', screenX, screenY - 30);
     } else {
-      drawSkier(ctx, screenX, screenY, player, false);
+      drawSkier(ctx, screenX, screenY, player);
     }
 
-    // Name tag
+    // Name tag + score
     ctx.fillStyle = '#000';
     ctx.font = 'bold 14px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(player.name, screenX, screenY - 16);
+    const labelY = player.trickTimer > 0 ? screenY - 45 : screenY - 20;
+    ctx.fillText(`${player.name} (${player.score})`, screenX, labelY);
   }
 
   // ── Yeti ──
@@ -146,103 +150,69 @@ export function renderSkiFrame(
   }
 
   // ── HUD ──
-  // Distance display (top left)
-  const allPlayers = playerList;
-  const maxDistance = Math.max(...allPlayers.map(p => p.distance), 0);
-
+  // Timer (top center)
+  const mins = Math.floor(timeRemaining / 60);
+  const secs = timeRemaining % 60;
+  const timeStr = `${mins}:${secs.toString().padStart(2, '0')}`;
   ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
-  ctx.fillRect(12, 12, 200, 50);
-  ctx.fillStyle = '#fff';
-  ctx.font = 'bold 28px sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText(`${Math.floor(maxDistance)}m`, 24, 48);
+  ctx.fillRect(w / 2 - 60, 12, 120, 50);
+  ctx.fillStyle = timeRemaining <= 15 ? '#FF6B6B' : '#fff';
+  ctx.font = 'bold 32px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(timeStr, w / 2, 48);
 
-  // Alive count (top right)
-  const aliveCount = playerList.filter(p => p.alive).length;
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
-  ctx.fillRect(w - 212, 12, 200, 50);
-  ctx.fillStyle = '#fff';
-  ctx.font = 'bold 24px sans-serif';
+  // Scoreboard (top right)
+  const sorted = [...playerList].sort((a, b) => b.score - a.score);
   ctx.textAlign = 'right';
-  ctx.fillText(`${aliveCount} alive`, w - 24, 46);
-
-  // Mini scoreboard (top right, below alive count)
-  const sorted = [...playerList].sort((a, b) => b.distance - a.distance);
-  ctx.textAlign = 'right';
-  ctx.font = '16px sans-serif';
   for (let i = 0; i < Math.min(sorted.length, 6); i++) {
     const p = sorted[i];
-    const yPos = 82 + i * 24;
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
-    ctx.fillRect(w - 250, yPos - 16, 238, 22);
+    const yPos = 30 + i * 28;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+    ctx.fillRect(w - 280, yPos - 18, 268, 26);
     ctx.fillStyle = p.color;
-    ctx.fillText(
-      `${p.name}: ${Math.floor(p.distance)}m${!p.alive ? ' (OUT)' : ''}`,
-      w - 24,
-      yPos,
-    );
-  }
-
-  // ── Eliminated overlay for spectating player ──
-  if (myPlayerId) {
-    const me = players[myPlayerId];
-    if (me && !me.alive) {
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
-      ctx.fillRect(0, h / 2 - 60, w, 120);
-      ctx.fillStyle = '#FF6B6B';
-      ctx.font = 'bold 48px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('WIPED OUT', w / 2, h / 2);
-      ctx.fillStyle = '#fff';
-      ctx.font = '24px sans-serif';
-      ctx.fillText(`Distance: ${Math.floor(me.distance)}m`, w / 2, h / 2 + 40);
-    }
+    ctx.font = 'bold 18px sans-serif';
+    ctx.fillText(`${p.name}: ${p.score} pts`, w - 24, yPos);
   }
 }
+
+const SKIER_SCALE = 0.26; // 50% bigger than 0.175
 
 function drawSkier(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
   player: SkiPlayer,
-  _wiped: boolean,
 ) {
-  // Try sprite first
   if (player.spriteUrl) {
     const img = loadSprite(player.spriteUrl);
     if (img) {
-      // Determine frame: 0=straight, 1=left, 2=right (higher threshold = more time facing straight)
+      // Determine frame: 0=straight, 1=left, 2=right
+      // SWAPPED: sprite frame 1 is right in the image, frame 2 is left (directions were flipped)
       let frame = 0;
-      if (player.vx < -3) frame = 1;
-      else if (player.vx > 3) frame = 2;
-      drawSprite(ctx, player.spriteUrl, x, y, frame, 0.175, false);
+      if (player.vx < -3) frame = 2;
+      else if (player.vx > 3) frame = 1;
+      drawSprite(ctx, player.spriteUrl, x, y, frame, SKIER_SCALE, false);
       return;
     }
   }
 
-  // Fallback: simple skier shape (half size)
+  // Fallback: simple skier shape
   const color = player.color;
-  const s = 0.5; // scale factor
-
+  const s = 0.75;
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(s, s);
 
-  // Body
   ctx.fillStyle = color;
   ctx.beginPath();
   ctx.arc(0, -12, 6, 0, Math.PI * 2);
   ctx.fill();
-
-  // Torso
   ctx.fillRect(-3, -6, 6, 10);
 
-  // Skis
   ctx.fillStyle = '#444';
   const skew = player.vx * 0.5;
   ctx.fillRect(-8 + skew, 4, 16, 3);
 
-  // Poles (lines)
   ctx.strokeStyle = '#666';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
@@ -252,7 +222,6 @@ function drawSkier(
   ctx.lineTo(12, 6);
   ctx.stroke();
 
-  // Eyes
   ctx.fillStyle = '#000';
   ctx.fillRect(-3, -14, 2, 2);
   ctx.fillRect(1, -14, 2, 2);
@@ -260,20 +229,35 @@ function drawSkier(
   ctx.restore();
 }
 
-function drawTree(ctx: CanvasRenderingContext2D, x: number, y: number) {
-  const s = 3; // 3x scale
+function drawSkierTrick(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  player: SkiPlayer,
+) {
+  if (player.spriteUrl) {
+    const img = loadSprite(player.spriteUrl);
+    if (img) {
+      // Cycle through all 3 frames during trick
+      const frame = Math.floor(Date.now() / 100) % 3;
+      drawSprite(ctx, player.spriteUrl, x, y, frame, SKIER_SCALE, false);
+      return;
+    }
+  }
+  // Fallback to normal skier
+  drawSkier(ctx, x, y, player);
+}
 
-  // Shadow
+function drawTree(ctx: CanvasRenderingContext2D, x: number, y: number) {
+  const s = 3;
   ctx.fillStyle = 'rgba(0, 0, 0, 0.15)';
   ctx.beginPath();
   ctx.ellipse(x + 3 * s, y + 2 * s, 14 * s, 6 * s, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Trunk
   ctx.fillStyle = '#8B4513';
   ctx.fillRect(x - 3 * s, y - 5 * s, 6 * s, 12 * s);
 
-  // Canopy (two triangles for depth)
   ctx.fillStyle = '#228B22';
   ctx.beginPath();
   ctx.moveTo(x, y - 30 * s);
@@ -290,7 +274,6 @@ function drawTree(ctx: CanvasRenderingContext2D, x: number, y: number) {
   ctx.closePath();
   ctx.fill();
 
-  // Snow on top
   ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
   ctx.beginPath();
   ctx.moveTo(x, y - 30 * s);
@@ -301,13 +284,11 @@ function drawTree(ctx: CanvasRenderingContext2D, x: number, y: number) {
 }
 
 function drawRock(ctx: CanvasRenderingContext2D, x: number, y: number) {
-  // Shadow
   ctx.fillStyle = 'rgba(0, 0, 0, 0.15)';
   ctx.beginPath();
   ctx.ellipse(x + 2, y + 2, 14, 7, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Rock body
   ctx.fillStyle = '#808080';
   ctx.beginPath();
   ctx.moveTo(x - 12, y + 3);
@@ -318,7 +299,6 @@ function drawRock(ctx: CanvasRenderingContext2D, x: number, y: number) {
   ctx.closePath();
   ctx.fill();
 
-  // Highlight
   ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
   ctx.beginPath();
   ctx.moveTo(x - 5, y - 6);
@@ -330,71 +310,64 @@ function drawRock(ctx: CanvasRenderingContext2D, x: number, y: number) {
 }
 
 function drawJump(ctx: CanvasRenderingContext2D, x: number, y: number) {
+  const s = 2.5; // bigger jumps to match tree scale
+
   // Shadow
   ctx.fillStyle = 'rgba(0, 0, 0, 0.1)';
   ctx.beginPath();
-  ctx.ellipse(x, y + 5, 22, 8, 0, 0, Math.PI * 2);
+  ctx.ellipse(x, y + 5 * s, 22 * s, 8 * s, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Ramp body (trapezoid)
-  ctx.fillStyle = '#D2B48C';
+  // Snow mound base
+  ctx.fillStyle = '#E0EAF0';
   ctx.beginPath();
-  ctx.moveTo(x - 20, y + 5);
-  ctx.lineTo(x - 12, y - 8);
-  ctx.lineTo(x + 12, y - 8);
-  ctx.lineTo(x + 20, y + 5);
-  ctx.closePath();
+  ctx.ellipse(x, y, 20 * s, 10 * s, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Ramp top surface
-  ctx.fillStyle = '#F5DEB3';
+  // Ramp top (lighter)
+  ctx.fillStyle = '#F0F8FF';
   ctx.beginPath();
-  ctx.moveTo(x - 12, y - 8);
-  ctx.lineTo(x + 12, y - 8);
-  ctx.lineTo(x + 14, y - 5);
-  ctx.lineTo(x - 10, y - 5);
-  ctx.closePath();
+  ctx.ellipse(x, y - 2 * s, 16 * s, 7 * s, 0, 0, Math.PI * 2);
   ctx.fill();
 
   // Arrow indicator
-  ctx.fillStyle = '#FFD700';
-  ctx.font = 'bold 14px sans-serif';
+  ctx.fillStyle = '#4ECDC4';
+  ctx.font = `bold ${Math.round(20 * s)}px sans-serif`;
   ctx.textAlign = 'center';
-  ctx.fillText('^', x, y - 12);
+  ctx.fillText('⬆', x, y - 4 * s);
+
+  // Label
+  ctx.fillStyle = 'rgba(78, 205, 196, 0.8)';
+  ctx.font = `bold ${Math.round(10 * s)}px sans-serif`;
+  ctx.fillText('JUMP', x, y + 6 * s);
 }
 
 function drawYeti(ctx: CanvasRenderingContext2D, x: number, y: number) {
-  // Shadow
   ctx.fillStyle = 'rgba(0, 0, 0, 0.2)';
   ctx.beginPath();
   ctx.ellipse(x, y + 35, 25, 10, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Body (big white/gray oval)
   ctx.fillStyle = '#D0D0D0';
   ctx.beginPath();
   ctx.ellipse(x, y, 25, 35, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Fur texture
   ctx.fillStyle = '#E8E8E8';
   ctx.beginPath();
   ctx.ellipse(x, y - 5, 20, 28, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Head
   ctx.fillStyle = '#C8C8C8';
   ctx.beginPath();
   ctx.arc(x, y - 35, 18, 0, Math.PI * 2);
   ctx.fill();
 
-  // Face
   ctx.fillStyle = '#E0E0E0';
   ctx.beginPath();
   ctx.arc(x, y - 32, 12, 0, Math.PI * 2);
   ctx.fill();
 
-  // Red eyes
   ctx.fillStyle = '#FF0000';
   ctx.beginPath();
   ctx.arc(x - 6, y - 38, 3, 0, Math.PI * 2);
@@ -403,7 +376,6 @@ function drawYeti(ctx: CanvasRenderingContext2D, x: number, y: number) {
   ctx.arc(x + 6, y - 38, 3, 0, Math.PI * 2);
   ctx.fill();
 
-  // Eye glow
   ctx.fillStyle = '#FF4444';
   ctx.beginPath();
   ctx.arc(x - 6, y - 38, 1.5, 0, Math.PI * 2);
@@ -412,25 +384,20 @@ function drawYeti(ctx: CanvasRenderingContext2D, x: number, y: number) {
   ctx.arc(x + 6, y - 38, 1.5, 0, Math.PI * 2);
   ctx.fill();
 
-  // Mouth
   ctx.strokeStyle = '#666';
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.arc(x, y - 28, 6, 0.2, Math.PI - 0.2);
   ctx.stroke();
 
-  // Arms
   ctx.fillStyle = '#C8C8C8';
-  // Left arm
   ctx.beginPath();
-  ctx.ellipse(x - 28, y - 5, 8, 18, -0.3, 0, Math.PI * 2);
+  ctx.ellipse(x - 28, y - 5, 8, 18, -0.3, 0, 0, Math.PI * 2);
   ctx.fill();
-  // Right arm
   ctx.beginPath();
   ctx.ellipse(x + 28, y - 5, 8, 18, 0.3, 0, Math.PI * 2);
   ctx.fill();
 
-  // Claws
   ctx.fillStyle = '#444';
   for (let i = -1; i <= 1; i++) {
     ctx.beginPath();
@@ -441,7 +408,6 @@ function drawYeti(ctx: CanvasRenderingContext2D, x: number, y: number) {
     ctx.fill();
   }
 
-  // Label
   ctx.fillStyle = '#FF0000';
   ctx.font = 'bold 16px sans-serif';
   ctx.textAlign = 'center';
