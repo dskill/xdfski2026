@@ -8,6 +8,7 @@ interface Props {
 export default function JoinPage({ initialRoomCode }: Props) {
   const [roomCode, setRoomCode] = useState(initialRoomCode.toUpperCase());
   const [name, setName] = useState('');
+  const [clothing, setClothing] = useState('');
   const [step, setStep] = useState<'code' | 'selfie'>(initialRoomCode ? 'selfie' : 'code');
   const [error, setError] = useState('');
 
@@ -25,16 +26,26 @@ export default function JoinPage({ initialRoomCode }: Props) {
   };
 
   const handleSelfieComplete = (selfieDataUrl: string | null) => {
-    // Navigate to controller with room code, passing selfie via sessionStorage
+    if (!name.trim()) {
+      setError('Enter your name');
+      return;
+    }
     if (selfieDataUrl) {
       sessionStorage.setItem('selfie', selfieDataUrl);
     }
-    sessionStorage.setItem('playerName', name.trim() || 'Player');
+    if (clothing.trim()) {
+      sessionStorage.setItem('clothingDescription', clothing.trim());
+    }
+    sessionStorage.setItem('playerName', name.trim());
     window.location.hash = `/play/${roomCode}`;
   };
 
   const handleSkipSelfie = () => {
-    sessionStorage.setItem('playerName', name.trim() || 'Player');
+    if (!name.trim()) {
+      setError('Enter your name');
+      return;
+    }
+    sessionStorage.setItem('playerName', name.trim());
     window.location.hash = `/play/${roomCode}`;
   };
 
@@ -73,6 +84,24 @@ export default function JoinPage({ initialRoomCode }: Props) {
 
       {step === 'selfie' && (
         <div className="flex flex-col items-center gap-4 w-full max-w-sm">
+          <input
+            type="text"
+            placeholder="Your Name"
+            value={name}
+            onChange={e => setName(e.target.value.slice(0, 16))}
+            className="bg-white/10 border border-white/20 rounded-xl px-4 py-3 text-center text-lg text-white placeholder-white/30 focus:outline-none focus:border-amber-400 w-full"
+            maxLength={16}
+            autoFocus={!!initialRoomCode}
+          />
+          <input
+            type="text"
+            placeholder="What are you wearing? (e.g. red hoodie, sunglasses)"
+            value={clothing}
+            onChange={e => setClothing(e.target.value.slice(0, 100))}
+            className="bg-white/10 border border-white/20 rounded-xl px-4 py-3 text-center text-sm text-white placeholder-white/30 focus:outline-none focus:border-amber-400 w-full"
+            maxLength={100}
+          />
+          {error && <p className="text-red-400 text-center text-sm">{error}</p>}
           <p className="text-amber-200/70 text-center">Take a selfie for your pixel art character!</p>
           <SelfieCapture onCapture={handleSelfieComplete} />
           <button

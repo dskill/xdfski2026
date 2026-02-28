@@ -32,6 +32,7 @@ const MAX_PLAYERS = 10;
 const TOTAL_HOLES = 9;
 const COUNTDOWN_SECONDS = 10;
 const RESULTS_SECONDS = 3;
+const MAX_HOLE_SECONDS = 60;
 const MAX_POWER = 20;
 const GRAVITY = 0.4;
 const BOUNCE_DAMPING = 0.45;
@@ -314,7 +315,7 @@ const requestHandler = async (req, res) => {
     req.on('data', chunk => body += chunk);
     req.on('end', async () => {
       try {
-        const { selfieDataUrl, playerId } = JSON.parse(body);
+        const { selfieDataUrl, playerId, clothingDescription } = JSON.parse(body);
         if (!selfieDataUrl || !playerId) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'Missing selfieDataUrl or playerId' }));
@@ -330,15 +331,18 @@ const requestHandler = async (req, res) => {
         const mimeType = `image/${base64Match[1]}`;
         const base64Data = base64Match[2];
 
-        const prompt = `Convert this selfie photo into a pixel art character sprite sheet for a 2D golf game.
+        let prompt = `Convert this selfie photo into a pixel art character sprite sheet for a 2D golf game.
 Create a horizontal sprite sheet with exactly 3 frames, each 64x64 pixels (total 192x64).
 Frame 1: Character standing idle, facing right
 Frame 2: Character in backswing pose (golf club pulled back)
 Frame 3: Character in follow-through pose (golf club swung forward)
 
-Style: 16-bit retro pixel art, bright colors, clean outlines, transparent background.
+Style: 16-bit retro pixel art, bright colors, clean outlines, solid pure white (#FFFFFF) background.
 The character should be recognizable as the person in the photo but stylized as pixel art.
 Output ONLY the sprite sheet image, no text.`;
+        if (clothingDescription && clothingDescription.trim()) {
+          prompt += `\nThe character should be wearing: ${clothingDescription.trim()}`;
+        }
 
         const geminiRes = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image-preview:generateContent?key=${GEMINI_KEY}`,
@@ -480,6 +484,8 @@ function startHole(room) {
   room.game.phase = 'playing';
   room.game.countdown = 0;
   room.game.firstSunkTime = null;
+  room.game.holeStartTime = Date.now();
+  console.log(`[PHASE] Room ${room.id}: playing hole ${room.game.holeNumber}`);
 
   // Reset all player balls to tee
   for (const player of Object.values(room.game.players)) {
@@ -549,13 +555,25 @@ function gameTick(roomId) {
       }
     }
 
+    // Max hole timer: if nobody has sunk and time is up, force countdown (already expired)
+    if (game.phase === 'playing' && !game.firstSunkTime) {
+      const holeElapsed = (Date.now() - game.holeStartTime) / 1000;
+      if (holeElapsed >= MAX_HOLE_SECONDS) {
+        console.log(`[PHASE] Room ${room.id}: max hole time reached, forcing countdown`);
+        game.firstSunkTime = Date.now() - (COUNTDOWN_SECONDS * 1000); // already expired
+        game.phase = 'countdown';
+        game.countdown = 0;
+      }
+    }
+
     // Countdown logic
     if (game.phase === 'countdown') {
       const elapsed = (Date.now() - game.firstSunkTime) / 1000;
       game.countdown = Math.max(0, Math.ceil(COUNTDOWN_SECONDS - elapsed));
 
-      // Check if all players sunk or countdown expired
-      const allSunk = Object.values(game.players).every(p => p.sunk);
+      // Check if all players sunk or countdown expired (only consider connected players)
+      const activePlayers = Object.values(game.players).filter(p => room.participants.has(p.id));
+      const allSunk = activePlayers.length === 0 || activePlayers.every(p => p.sunk);
       if (allSunk || game.countdown <= 0) {
         // Record scores
         for (const player of Object.values(game.players)) {
@@ -564,6 +582,7 @@ function gameTick(roomId) {
 
         game.phase = 'results';
         game.resultsStartTime = Date.now();
+        console.log(`[PHASE] Room ${room.id}: results for hole ${game.holeNumber}`);
 
         broadcastToRoom(roomId, {
           type: 'game:results',
@@ -582,6 +601,7 @@ function gameTick(roomId) {
         game.holeNumber++;
         if (game.holeNumber > TOTAL_HOLES) {
           game.phase = 'game_over';
+          console.log(`[PHASE] Room ${roomId}: game_over`);
 
           // Calculate final standings
           const standings = Object.values(game.players)
@@ -897,6 +917,13 @@ wss.on('connection', (ws, req) => {
     const room = rooms.get(user.roomId);
     if (!room) return;
     room.participants.delete(user.id);
+    // Mark disconnected player as sunk so they don't block progression
+    if (room.game && room.game.players[user.id]) {
+      const player = room.game.players[user.id];
+      player.sunk = true;
+      player.atRest = true;
+      console.log(`[DISCONNECT] ${user.username} marked as sunk in room ${user.roomId}`);
+    }
     broadcastToRoom(user.roomId, { type: 'player:left', playerId: user.id, playerName: user.username });
     console.log(`${user.username} left room ${user.roomId}`);
     cleanupRoom(user.roomId);

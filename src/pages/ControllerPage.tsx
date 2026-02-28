@@ -44,13 +44,15 @@ export default function ControllerPage({ roomCode }: Props) {
       // Generate sprite from selfie if available
       const selfie = sessionStorage.getItem('selfie');
       if (selfie) {
+        const clothingDesc = sessionStorage.getItem('clothingDescription') || undefined;
         setSpriteGenerating(true);
-        const spriteUrl = await generateSprite(selfie, id);
+        const spriteUrl = await generateSprite(selfie, id, clothingDesc);
         setSpriteGenerating(false);
         if (spriteUrl) {
           send({ type: 'player:sprite', spriteUrl });
         }
         sessionStorage.removeItem('selfie');
+        sessionStorage.removeItem('clothingDescription');
       }
     })();
   }, [roomCode, connect, send]);

@@ -3,6 +3,11 @@ import type { PlayerState } from '../core/types';
 import type { Camera } from './camera';
 import { drawSprite, getSpriteFrame } from './spriteRenderer';
 
+// Standing position tracking: sprite stays where player shot from, warps when ball rests
+const standingPositions = new Map<string, { x: number; y: number }>();
+const previousAtRest = new Map<string, boolean>();
+let lastHoleNumber = -1;
+
 // Reconstruct full terrain from downsampled data
 export function reconstructTerrain(
   downsampled: number[],
@@ -119,22 +124,57 @@ export function renderFrame(
 
   // ── Players + Balls ──
   const playerList = Object.values(players);
+
+  // Reset standing positions on new hole
+  if (holeNumber !== lastHoleNumber) {
+    standingPositions.clear();
+    previousAtRest.clear();
+    lastHoleNumber = holeNumber;
+  }
+
+  // Prune maps for departed players
+  const activeIds = new Set(playerList.map(p => p.id));
+  for (const id of standingPositions.keys()) {
+    if (!activeIds.has(id)) {
+      standingPositions.delete(id);
+      previousAtRest.delete(id);
+    }
+  }
+
   for (const player of playerList) {
     if (player.sunk) continue;
 
     const bx = player.ball.x;
     const by = player.ball.y;
+    const pid = player.id;
 
-    // Sprite or fallback character
+    // Initialize standing position if first seen
+    if (!standingPositions.has(pid)) {
+      standingPositions.set(pid, { x: bx, y: by });
+      previousAtRest.set(pid, player.atRest);
+    }
+
+    // When atRest transitions false→true, warp standing position to ball
+    const wasAtRest = previousAtRest.get(pid) ?? true;
+    if (player.atRest && !wasAtRest) {
+      standingPositions.set(pid, { x: bx, y: by });
+    }
+    previousAtRest.set(pid, player.atRest);
+
+    const sp = standingPositions.get(pid)!;
+    const spriteX = sp.x;
+    const spriteY = sp.y;
+
+    // Sprite or fallback character (drawn at standing position)
     if (player.spriteUrl) {
       const frame = getSpriteFrame(player.ball.vx, player.ball.vy, player.atRest);
       const flipX = player.ball.vx < 0;
-      drawSprite(ctx, player.spriteUrl, bx, by - BALL_RADIUS, frame, 0.5, flipX);
+      drawSprite(ctx, player.spriteUrl, spriteX, spriteY - BALL_RADIUS, frame, 0.25, flipX);
     } else {
-      drawFallbackCharacter(ctx, bx, by - BALL_RADIUS - 20, player.color);
+      drawFallbackCharacter(ctx, spriteX, spriteY - BALL_RADIUS - 10, player.color);
     }
 
-    // Ball
+    // Ball (drawn at actual physics position)
     ctx.beginPath();
     ctx.arc(bx, by, BALL_RADIUS, 0, Math.PI * 2);
     ctx.fillStyle = player.color;
@@ -143,16 +183,16 @@ export function renderFrame(
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    // Name tag
+    // Name tag (at standing position)
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 14px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(player.name, bx, by - BALL_RADIUS - 30);
+    ctx.fillText(player.name, spriteX, spriteY - BALL_RADIUS - 22);
 
-    // Stroke count
+    // Stroke count (at standing position)
     ctx.fillStyle = 'rgba(255,255,255,0.6)';
     ctx.font = '11px sans-serif';
-    ctx.fillText(`${player.shotCount}`, bx, by - BALL_RADIUS - 17);
+    ctx.fillText(`${player.shotCount}`, spriteX, spriteY - BALL_RADIUS - 10);
   }
 
   // ── HUD ──
@@ -193,12 +233,12 @@ function drawFallbackCharacter(
   ctx.fillStyle = color;
   // Head
   ctx.beginPath();
-  ctx.arc(x, y - 8, 7, 0, Math.PI * 2);
+  ctx.arc(x, y - 4, 3.5, 0, Math.PI * 2);
   ctx.fill();
   // Body
-  ctx.fillRect(x - 3, y - 1, 6, 12);
+  ctx.fillRect(x - 1.5, y - 0.5, 3, 6);
   // Eyes
   ctx.fillStyle = '#000000';
-  ctx.fillRect(x - 3, y - 10, 2, 2);
-  ctx.fillRect(x + 1, y - 10, 2, 2);
+  ctx.fillRect(x - 1.5, y - 5, 1, 1);
+  ctx.fillRect(x + 0.5, y - 5, 1, 1);
 }
