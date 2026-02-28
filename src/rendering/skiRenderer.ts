@@ -211,10 +211,10 @@ function drawSkier(
   if (player.spriteUrl) {
     const img = loadSprite(player.spriteUrl);
     if (img) {
-      // Determine frame: 0=straight, 1=left, 2=right
+      // Determine frame: 0=straight, 1=left, 2=right (higher threshold = more time facing straight)
       let frame = 0;
-      if (player.vx < -1) frame = 1;
-      else if (player.vx > 1) frame = 2;
+      if (player.vx < -3) frame = 1;
+      else if (player.vx > 3) frame = 2;
       drawSprite(ctx, player.spriteUrl, x, y, frame, 0.175, false);
       return;
     }

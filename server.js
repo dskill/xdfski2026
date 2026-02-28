@@ -42,21 +42,21 @@ const BALL_RADIUS = 8;
 const HOLE_RADIUS = 16;
 
 // ─── Ski Mode Constants ───
-const SKI_GRAVITY = 0.15;
-const SKI_DRAG = 0.995;
-const SKI_LATERAL_DRAG = 0.96;
-const SKI_MAX_SPEED = 15;
-const SKI_IMPULSE_SCALE = 3.0;
-const SKI_VERTICAL_IMPULSE_SCALE = 2.0;
+const SKI_CAMERA_SPEED = 6;          // constant downhill camera scroll per tick
+const SKI_LATERAL_DRAG = 0.92;
+const SKI_MAX_LATERAL_SPEED = 8;     // cap on left/right speed
+const SKI_IMPULSE_SCALE = 1.0;       // reduced from 3.0 — less sensitive input
+const SKI_VERTICAL_IMPULSE_SCALE = 0.5; // gentle speed tweak from analog up/down
+const SKI_SPEED_VARIANCE = 2;        // how much faster/slower than camera player can go
 const SKI_WIPEOUT_TICKS = 45;
 const SKI_COURSE_WIDTH = 1920;
 const SKI_OBSTACLE_BAND = 400;
 const SKI_DISTANCE_LIMIT = 50000;
-const SKI_ELIMINATION_MARGIN = 200;
 const SKI_YETI_SPAWN = 12000;
 const SKI_YETI_SPEED = 16;
 const SKI_YETI_SPAWN_OFFSET = 120;
 const CANVAS_HEIGHT = 1080;
+const DEFAULT_SPRITE_URL = '/generated/default-sprite.png';
 
 function getLatestGeneratedSpriteUrl() {
   const dir = join(__dirname, 'public', 'generated');
@@ -83,6 +83,74 @@ function getLatestGeneratedSpriteUrl() {
     return null;
   }
 }
+
+// ─── Generate Default Sprite on Startup ───
+async function generateDefaultSprite() {
+  const dir = join(__dirname, 'public', 'generated');
+  await mkdir(dir, { recursive: true });
+  const defaultPath = join(dir, 'default-sprite.png');
+  if (existsSync(defaultPath)) {
+    console.log('[SPRITE] Default sprite already exists');
+    return;
+  }
+
+  const GEMINI_KEY = process.env.GEMINI_API_KEY;
+  if (!GEMINI_KEY) {
+    console.log('[SPRITE] No GEMINI_API_KEY — skipping default sprite generation');
+    return;
+  }
+
+  console.log('[SPRITE] Generating default sprite...');
+  try {
+    const prompt = `Create a pixel art character sprite sheet for a top-down 2D skiing game.
+Create a horizontal sprite sheet with exactly 3 frames, each 64x64 pixels (total image: 192x64).
+The character is viewed from above/behind as they ski DOWNHILL (toward the bottom of the screen).
+
+Frame 1 (leftmost): Skiing straight down — skis parallel, pointing down, body centered
+Frame 2 (middle): Turning LEFT — skis angled to the LEFT side of the frame, body leaning left
+Frame 3 (rightmost): Turning RIGHT — skis angled to the RIGHT side of the frame, body leaning right
+
+IMPORTANT: The skis must always point in the direction of travel. When turning left, both skis angle left. When turning right, both skis angle right. When going straight, skis point straight down.
+
+The character is a generic skier wearing a blue ski jacket, red ski pants, goggles, and holding ski poles. They should be on skis.
+Style: 16-bit retro pixel art, bright colors, clean outlines, solid pure white (#FFFFFF) background.
+Output ONLY the sprite sheet image, no text.`;
+
+    const geminiRes = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image-preview:generateContent?key=${GEMINI_KEY}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { responseModalities: ['IMAGE'] },
+        }),
+      }
+    );
+
+    if (!geminiRes.ok) {
+      console.error('[SPRITE] Gemini error generating default sprite:', await geminiRes.text());
+      return;
+    }
+
+    const json = await geminiRes.json();
+    const parts = json.candidates?.[0]?.content?.parts || [];
+    const imagePart = parts.find(p => p.inlineData?.mimeType?.startsWith('image/'));
+
+    if (!imagePart?.inlineData?.data) {
+      console.error('[SPRITE] No image in Gemini response for default sprite');
+      return;
+    }
+
+    await writeFile(defaultPath, Buffer.from(imagePart.inlineData.data, 'base64'));
+    console.log('[SPRITE] Default sprite generated successfully');
+  } catch (e) {
+    console.error('[SPRITE] Error generating default sprite:', e.message);
+  }
+}
+
+// Fire and forget — don't block startup
+generateDefaultSprite();
 
 // ─── Terrain Generation (same as client) ───
 
@@ -395,11 +463,15 @@ const requestHandler = async (req, res) => {
         const mimeType = `image/${base64Match[1]}`;
         const base64Data = base64Match[2];
 
-        let prompt = `Convert this selfie photo into a pixel art character sprite sheet for a 2D skiing game.
-Create a horizontal sprite sheet with exactly 3 frames, each 64x64 pixels (total 192x64).
-Frame 1: Character skiing straight downhill, facing the viewer
-Frame 2: Character leaning left (turning left on skis)
-Frame 3: Character leaning right (turning right on skis)
+        let prompt = `Convert this selfie photo into a pixel art character sprite sheet for a top-down 2D skiing game.
+Create a horizontal sprite sheet with exactly 3 frames, each 64x64 pixels (total image: 192x64).
+The character is viewed from above/behind as they ski DOWNHILL (toward the bottom of the screen).
+
+Frame 1 (leftmost): Skiing straight down — skis parallel, pointing down, body centered
+Frame 2 (middle): Turning LEFT — skis angled to the LEFT side of the frame, body leaning left
+Frame 3 (rightmost): Turning RIGHT — skis angled to the RIGHT side of the frame, body leaning right
+
+IMPORTANT: The skis must always point in the direction of travel. When turning left, both skis angle left. When turning right, both skis angle right. When going straight, skis point straight down.
 
 The character should be wearing ski gear: goggles, ski jacket, ski pants, and holding ski poles. They should be on skis.
 Style: 16-bit retro pixel art, bright colors, clean outlines, solid pure white (#FFFFFF) background.
@@ -737,10 +809,14 @@ function startSki(room) {
     player.x = (SKI_COURSE_WIDTH / 2) + (i - (playerIds.length - 1) / 2) * spread;
     player.y = 100;
     player.vx = 0;
-    player.vy = 2;
+    player.vy = SKI_CAMERA_SPEED;
     player.alive = true;
     player.distance = 0;
     player.wipeoutTimer = 0;
+    // Assign default sprite if player has none
+    if (!player.spriteUrl) {
+      player.spriteUrl = DEFAULT_SPRITE_URL;
+    }
   });
 
   room.game.phase = 'playing';
@@ -780,27 +856,27 @@ function skiTick(roomId) {
   const ski = game.ski;
   if (!ski) return;
 
-  const alivePlayers = [];
+  // Constant camera scroll
+  ski.cameraY += SKI_CAMERA_SPEED;
 
-  // Step physics for each alive player
+  // Step physics for each player (no elimination)
   for (const player of Object.values(game.players)) {
     if (!player.alive) continue;
 
     if (player.wipeoutTimer > 0) {
       player.wipeoutTimer--;
-      // Slow drift during wipeout
-      player.vy = Math.max(1, player.vy * 0.98);
+      // During wipeout, drift at camera speed, bleed off lateral
+      player.vy = SKI_CAMERA_SPEED;
       player.vx *= 0.9;
       player.x += player.vx;
       player.y += player.vy;
     } else {
-      // Gravity pull downhill
-      player.vy += SKI_GRAVITY;
-      if (player.vy > SKI_MAX_SPEED) player.vy = SKI_MAX_SPEED;
-
-      // Drag
-      player.vy *= SKI_DRAG;
+      // Lateral drag
       player.vx *= SKI_LATERAL_DRAG;
+
+      // Clamp lateral speed
+      if (player.vx > SKI_MAX_LATERAL_SPEED) player.vx = SKI_MAX_LATERAL_SPEED;
+      if (player.vx < -SKI_MAX_LATERAL_SPEED) player.vx = -SKI_MAX_LATERAL_SPEED;
 
       // Move
       player.x += player.vx;
@@ -811,20 +887,20 @@ function skiTick(roomId) {
       if (player.x > SKI_COURSE_WIDTH) { player.x = SKI_COURSE_WIDTH; player.vx = -Math.abs(player.vx) * 0.5; }
     }
 
+    // Clamp player to stay on screen (never go off top or bottom)
+    const topBound = ski.cameraY + 40;
+    const bottomBound = ski.cameraY + CANVAS_HEIGHT - 40;
+    if (player.y < topBound) {
+      player.y = topBound;
+      player.vy = SKI_CAMERA_SPEED;
+    }
+    if (player.y > bottomBound) {
+      player.y = bottomBound;
+      player.vy = SKI_CAMERA_SPEED;
+    }
+
     player.distance = Math.floor(player.y);
-    alivePlayers.push(player);
   }
-
-  if (alivePlayers.length === 0) {
-    // All eliminated — game over
-    endSkiGame(room);
-    return;
-  }
-
-  // Camera follows median player
-  const sortedY = alivePlayers.map(p => p.y).sort((a, b) => a - b);
-  const medianY = sortedY[Math.floor(sortedY.length / 2)];
-  ski.cameraY = medianY - CANVAS_HEIGHT * 0.3;
 
   // Generate obstacles ahead of camera
   while (ski.obstacleGenY < ski.cameraY + CANVAS_HEIGHT + 400) {
@@ -869,15 +945,6 @@ function skiTick(roomId) {
   // Prune obstacles far behind camera
   ski.obstacles = ski.obstacles.filter(o => o.y > ski.cameraY - 200);
 
-  // Elimination: players who fall behind camera
-  for (const player of Object.values(game.players)) {
-    if (!player.alive) continue;
-    if (player.y < ski.cameraY - SKI_ELIMINATION_MARGIN) {
-      player.alive = false;
-      console.log(`[SKI] ${player.name} eliminated (fell behind)`);
-    }
-  }
-
   // Yeti logic
   const maxDistance = Math.max(...Object.values(game.players).filter(p => p.alive).map(p => p.distance));
   if (maxDistance > SKI_YETI_SPAWN && !ski.yeti) {
@@ -917,11 +984,8 @@ function skiTick(roomId) {
     }
   }
 
-  // Win condition
-  const allPlayers = Object.values(game.players);
-  const stillAlive = allPlayers.filter(p => p.alive);
-  const totalPlayers = allPlayers.length;
-  if (stillAlive.length === 0 || (totalPlayers > 1 && stillAlive.length <= 1) || maxDistance > SKI_DISTANCE_LIMIT) {
+  // Win condition: distance limit only
+  if (maxDistance > SKI_DISTANCE_LIMIT) {
     endSkiGame(room);
     return;
   }
@@ -1252,15 +1316,17 @@ wss.on('connection', (ws, req) => {
         const skiPlayer = room.game.players[user.id] || room.game.players[`${user.id}-test`];
         if (!skiPlayer || !skiPlayer.alive || skiPlayer.wipeoutTimer > 0) break;
 
-        // Ski mode steering is lateral only: vertical drag must not affect downhill speed.
         const sdxRaw = Number(message.dx);
         const sdx = Number.isFinite(sdxRaw) ? Math.max(-1, Math.min(1, sdxRaw)) : 0;
         const sdyRaw = Number(message.dy);
         const sdy = Number.isFinite(sdyRaw) ? Math.max(-1, Math.min(1, sdyRaw)) : 0;
         skiPlayer.vx += sdx * SKI_IMPULSE_SCALE;
         skiPlayer.vy += sdy * SKI_VERTICAL_IMPULSE_SCALE;
-        if (skiPlayer.vy < 0.5) skiPlayer.vy = 0.5;
-        if (skiPlayer.vy > SKI_MAX_SPEED) skiPlayer.vy = SKI_MAX_SPEED;
+        // Clamp vertical speed to camera speed +/- variance
+        const minVy = SKI_CAMERA_SPEED - SKI_SPEED_VARIANCE;
+        const maxVy = SKI_CAMERA_SPEED + SKI_SPEED_VARIANCE;
+        if (skiPlayer.vy < minVy) skiPlayer.vy = minVy;
+        if (skiPlayer.vy > maxVy) skiPlayer.vy = maxVy;
         break;
       }
 
