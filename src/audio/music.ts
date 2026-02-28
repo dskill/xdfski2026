@@ -228,3 +228,66 @@ export function playSunkSound() {
   fx.triggerAttackRelease('C5', '8n', now + 0.24);
   setTimeout(() => fx.dispose(), 2000);
 }
+
+// ─── Ski Sound Effects ───
+
+// Jump: airy whoosh + rising sparkle
+export function playJumpSound() {
+  if (!started) return;
+  // Whoosh noise burst
+  const whoosh = new Tone.NoiseSynth({
+    noise: { type: 'pink' },
+    envelope: { attack: 0.01, decay: 0.3, sustain: 0, release: 0.2 },
+    volume: -12,
+  }).connect(reverb!);
+  whoosh.triggerAttackRelease('8n');
+  // Rising sparkle
+  const sparkle = new Tone.Synth({
+    oscillator: { type: 'sine' },
+    envelope: { attack: 0.01, decay: 0.15, sustain: 0, release: 0.2 },
+    volume: -10,
+  }).connect(reverb!);
+  const now = Tone.now();
+  sparkle.triggerAttackRelease('E5', '32n', now);
+  sparkle.triggerAttackRelease('G5', '32n', now + 0.06);
+  sparkle.triggerAttackRelease('B5', '32n', now + 0.12);
+  sparkle.triggerAttackRelease('E6', '16n', now + 0.18);
+  setTimeout(() => { whoosh.dispose(); sparkle.dispose(); }, 2000);
+}
+
+// Crash: harsh impact thud
+export function playCrashSound() {
+  if (!started) return;
+  const thud = new Tone.MembraneSynth({
+    pitchDecay: 0.05,
+    octaves: 4,
+    oscillator: { type: 'sine' },
+    envelope: { attack: 0.001, decay: 0.2, sustain: 0, release: 0.1 },
+    volume: -4,
+  }).connect(masterComp!);
+  const crunch = new Tone.NoiseSynth({
+    noise: { type: 'white' },
+    envelope: { attack: 0.001, decay: 0.08, sustain: 0, release: 0.05 },
+    volume: -8,
+  }).connect(distortion!);
+  thud.triggerAttackRelease('G1', '16n');
+  crunch.triggerAttackRelease('32n');
+  setTimeout(() => { thud.dispose(); crunch.dispose(); }, 1000);
+}
+
+// Wipeout: extended crash + descending tone
+export function playWipeoutSound() {
+  if (!started) return;
+  const slide = new Tone.MonoSynth({
+    oscillator: { type: 'sawtooth' },
+    filter: { Q: 4, type: 'lowpass', rolloff: -24 },
+    envelope: { attack: 0.01, decay: 0.4, sustain: 0.1, release: 0.3 },
+    filterEnvelope: { attack: 0.01, decay: 0.2, sustain: 0, release: 0.3, baseFrequency: 100, octaves: 2 },
+    volume: -10,
+  }).connect(distortion!);
+  const now = Tone.now();
+  slide.triggerAttackRelease('C3', '8n', now);
+  slide.triggerAttackRelease('G2', '8n', now + 0.1);
+  slide.triggerAttackRelease('C2', '4n', now + 0.2);
+  setTimeout(() => slide.dispose(), 2000);
+}

@@ -42,14 +42,16 @@ export default function ControllerPage({ roomCode }: Props) {
       const selfie = sessionStorage.getItem('selfie');
       if (selfie) {
         const clothingDesc = sessionStorage.getItem('clothingDescription') || undefined;
+        const trickDesc = sessionStorage.getItem('trickMove') || undefined;
         setSpriteGenerating(true);
-        const spriteUrl = await generateSprite(selfie, id, clothingDesc);
+        const spriteUrl = await generateSprite(selfie, id, clothingDesc, trickDesc);
         setSpriteGenerating(false);
         if (spriteUrl) {
           send({ type: 'player:sprite', spriteUrl });
         }
         sessionStorage.removeItem('selfie');
         sessionStorage.removeItem('clothingDescription');
+        sessionStorage.removeItem('trickMove');
       }
     })();
   }, [roomCode, connect, send]);

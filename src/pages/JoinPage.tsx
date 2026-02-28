@@ -9,6 +9,7 @@ export default function JoinPage({ initialRoomCode }: Props) {
   const [roomCode, setRoomCode] = useState(initialRoomCode.toUpperCase());
   const [name, setName] = useState('');
   const [clothing, setClothing] = useState('');
+  const [trickMove, setTrickMove] = useState('');
   const [step, setStep] = useState<'code' | 'selfie'>(initialRoomCode ? 'selfie' : 'code');
   const [error, setError] = useState('');
 
@@ -36,6 +37,9 @@ export default function JoinPage({ initialRoomCode }: Props) {
     if (clothing.trim()) {
       sessionStorage.setItem('clothingDescription', clothing.trim());
     }
+    if (trickMove.trim()) {
+      sessionStorage.setItem('trickMove', trickMove.trim());
+    }
     sessionStorage.setItem('playerName', name.trim());
     window.location.hash = `/play/${roomCode}`;
   };
@@ -44,6 +48,9 @@ export default function JoinPage({ initialRoomCode }: Props) {
     if (!name.trim()) {
       setError('Enter your name');
       return;
+    }
+    if (trickMove.trim()) {
+      sessionStorage.setItem('trickMove', trickMove.trim());
     }
     sessionStorage.setItem('playerName', name.trim());
     window.location.hash = `/play/${roomCode}`;
@@ -100,6 +107,14 @@ export default function JoinPage({ initialRoomCode }: Props) {
             onChange={e => setClothing(e.target.value.slice(0, 100))}
             className="bg-white/10 border border-white/20 rounded-xl px-4 py-3 text-center text-sm text-white placeholder-white/30 focus:outline-none focus:border-amber-400 w-full"
             maxLength={100}
+          />
+          <input
+            type="text"
+            placeholder="Your trick move! (e.g. dabbing, backflip, handstand)"
+            value={trickMove}
+            onChange={e => setTrickMove(e.target.value.slice(0, 80))}
+            className="bg-white/10 border border-cyan-500/30 rounded-xl px-4 py-3 text-center text-sm text-white placeholder-white/30 focus:outline-none focus:border-cyan-400 w-full"
+            maxLength={80}
           />
           {error && <p className="text-red-400 text-center text-sm">{error}</p>}
           <p className="text-amber-200/70 text-center">Take a selfie for your pixel art character!</p>

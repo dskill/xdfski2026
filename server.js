@@ -104,12 +104,13 @@ async function generateDefaultSprite() {
   console.log('[SPRITE] Generating default sprite...');
   try {
     const prompt = `Create a pixel art character sprite sheet for a 2D downhill skiing game (like SkiFree).
-Create a horizontal sprite sheet with exactly 3 frames, each 64x64 pixels (total image: 192x64).
+Create a horizontal sprite sheet with exactly 4 frames, each 64x64 pixels (total image: 256x64).
 The character FACES THE VIEWER (front-facing) — we see their face, chest, and the front of their skis.
 
 Frame 1 (leftmost): Skiing straight toward the viewer — skis parallel, body facing forward, symmetrical pose
-Frame 2 (middle): Skiing to THEIR LEFT (viewer's right) — body and skis angled so the character moves to the LEFT side of the frame, leaning into the turn
-Frame 3 (rightmost): Skiing to THEIR RIGHT (viewer's left) — body and skis angled so the character moves to the RIGHT side of the frame, leaning into the turn
+Frame 2: Skiing to THEIR LEFT (viewer's right) — body and skis angled so the character moves to the LEFT side of the frame, leaning into the turn
+Frame 3: Skiing to THEIR RIGHT (viewer's left) — body and skis angled so the character moves to the RIGHT side of the frame, leaning into the turn
+Frame 4 (rightmost): TRICK POSE — the character doing a wild celebratory pose with arms raised while airborne on skis
 
 CRITICAL: The character must ALWAYS face the viewer (we see their face/goggles in every frame). They are skiing TOWARD the camera. Do NOT show the character's back.
 
@@ -451,7 +452,7 @@ const requestHandler = async (req, res) => {
     req.on('data', chunk => body += chunk);
     req.on('end', async () => {
       try {
-        const { selfieDataUrl, playerId, clothingDescription } = JSON.parse(body);
+        const { selfieDataUrl, playerId, clothingDescription, trickDescription } = JSON.parse(body);
         if (!selfieDataUrl || !playerId) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'Missing selfieDataUrl or playerId' }));
@@ -467,22 +468,26 @@ const requestHandler = async (req, res) => {
         const mimeType = `image/${base64Match[1]}`;
         const base64Data = base64Match[2];
 
-        let prompt = `Convert this selfie photo into a pixel art character sprite sheet for a 2D downhill skiing game (like SkiFree).
-Create a horizontal sprite sheet with exactly 3 frames, each 64x64 pixels (total image: 192x64).
+        const trickMove = (trickDescription && trickDescription.trim()) ? trickDescription.trim() : 'a wild celebratory pose with arms raised';
+
+        let prompt = `You are an UNHINGED pixel art character designer. Transform this selfie into the WILDEST, most CREATIVE ski character you can imagine. Go absolutely nuts with the interpretation.
+
+USE THE PHOTO AS LOOSE INSPIRATION — capture the vibe, energy, and general look, but feel free to turn them into: a skeleton shredding powder, a robot with jet-ski boots, an emoji come to life, a food item on skis, a superhero, a pirate, a dragon in ski goggles, a sentient pizza slice, whatever fits the person's energy. BE CREATIVE. Be funny. Be unexpected. But they MUST be on skis.
+
+Create a horizontal sprite sheet with exactly 4 frames, each 64x64 pixels (total image: 256x64).
 The character FACES THE VIEWER (front-facing) — we see their face, chest, and the front of their skis.
 
-Frame 1 (leftmost): Skiing straight toward the viewer — skis parallel, body facing forward, symmetrical pose
-Frame 2 (middle): Skiing to THEIR LEFT (viewer's right) — body and skis angled so the character moves to the LEFT side of the frame, leaning into the turn
-Frame 3 (rightmost): Skiing to THEIR RIGHT (viewer's left) — body and skis angled so the character moves to the RIGHT side of the frame, leaning into the turn
+Frame 1 (leftmost): Skiing straight toward the viewer — skis parallel, body facing forward
+Frame 2: Skiing to THEIR LEFT (viewer's right) — body and skis angled left, leaning into the turn
+Frame 3: Skiing to THEIR RIGHT (viewer's left) — body and skis angled right, leaning into the turn
+Frame 4 (rightmost): TRICK POSE — the character doing "${trickMove}" while airborne on skis. This should be dramatic and expressive!
 
-CRITICAL: The character must ALWAYS face the viewer (we see their face/goggles in every frame). They are skiing TOWARD the camera. Do NOT show the character's back.
+CRITICAL: The character must ALWAYS face the viewer (we see their face in every frame). They are skiing TOWARD the camera. Do NOT show the character's back.
 
-The character should be wearing ski gear: goggles, ski jacket, ski pants, and holding ski poles. They should be on skis.
-Style: 16-bit retro pixel art, bright colors, clean outlines, solid pure white (#FFFFFF) background.
-The character should be recognizable as the person in the photo but stylized as pixel art.
+Style: 16-bit retro pixel art, bright vibrant colors, clean outlines, solid pure white (#FFFFFF) background.
 Output ONLY the sprite sheet image, no text.`;
         if (clothingDescription && clothingDescription.trim()) {
-          prompt += `\nAdditional clothing details: ${clothingDescription.trim()}`;
+          prompt += `\nClothing/style hints: ${clothingDescription.trim()}`;
         }
 
         const geminiRes = await fetch(
@@ -1156,7 +1161,29 @@ wss.on('connection', (ws, req) => {
           player.spriteUrl = room.spriteUrls[id];
         }
         room.game.players[id] = player;
-        if (room.game.level) {
+
+        if (room.game.gameMode === 'ski' && room.game.ski) {
+          // Mid-game ski join: initialize ski-specific fields
+          const ski = room.game.ski;
+          const spread = 60;
+          player.x = (SKI_COURSE_WIDTH / 2) + (Math.random() - 0.5) * spread;
+          player.y = ski.cameraY + CANVAS_HEIGHT / 2;
+          player.vx = 0;
+          player.vy = SKI_CAMERA_SPEED;
+          player.targetVx = 0;
+          player.targetVy = SKI_CAMERA_SPEED;
+          player.alive = true;
+          player.distance = 0;
+          player.wipeoutTimer = 0;
+          player.score = 0;
+          player.trickTimer = 0;
+          if (!player.spriteUrl) {
+            player.spriteUrl = DEFAULT_SPRITE_URL;
+          }
+          // Send ski-start to this player so they know the game is running
+          ws.send(JSON.stringify({ type: 'game:ski-start', courseWidth: SKI_COURSE_WIDTH }));
+          console.log(`[SKI] ${username} joined mid-game with 0 points`);
+        } else if (room.game.level) {
           room.game.players[id].ball = {
             x: room.game.level.teeX,
             y: room.game.level.teeY,

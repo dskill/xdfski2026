@@ -1,13 +1,14 @@
 export async function generateSprite(
   selfieDataUrl: string,
   playerId: string,
-  clothingDescription?: string
+  clothingDescription?: string,
+  trickDescription?: string
 ): Promise<string | null> {
   try {
     const res = await fetch('/api/generate-sprite', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ selfieDataUrl, playerId, clothingDescription }),
+      body: JSON.stringify({ selfieDataUrl, playerId, clothingDescription, trickDescription }),
     });
 
     if (!res.ok) {

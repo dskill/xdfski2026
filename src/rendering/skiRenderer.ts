@@ -31,6 +31,60 @@ export interface SkiState {
   timeRemaining: number;
 }
 
+// ── Particle System ──
+interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  size: number;
+  color: string;
+}
+
+const particles: Particle[] = [];
+
+export function spawnJumpParticles(worldX: number, worldY: number) {
+  const colors = ['#FFD700', '#4ECDC4', '#FF6B6B', '#FFFFFF', '#A8E6CF'];
+  for (let i = 0; i < 16; i++) {
+    const angle = (Math.PI * 2 * i) / 16 + (Math.random() - 0.5) * 0.5;
+    const speed = 2 + Math.random() * 4;
+    particles.push({
+      x: worldX,
+      y: worldY,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 2, // slight upward bias
+      life: 20 + Math.random() * 15,
+      maxLife: 35,
+      size: 2 + Math.random() * 4,
+      color: colors[Math.floor(Math.random() * colors.length)],
+    });
+  }
+}
+
+function updateAndDrawParticles(ctx: CanvasRenderingContext2D, cameraY: number) {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx;
+    p.y += p.vy;
+    p.vy += 0.15; // gravity
+    p.life--;
+    if (p.life <= 0) {
+      particles.splice(i, 1);
+      continue;
+    }
+    const screenX = p.x;
+    const screenY = p.y - cameraY;
+    if (screenY < -50 || screenY > CANVAS_HEIGHT + 50) continue;
+    const alpha = p.life / p.maxLife;
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = p.color;
+    ctx.fillRect(screenX - p.size / 2, screenY - p.size / 2, p.size, p.size);
+  }
+  ctx.globalAlpha = 1;
+}
+
 // Procedural snow dots (fixed seed for stability)
 const snowDots: { x: number; y: number; size: number }[] = [];
 for (let i = 0; i < 200; i++) {
@@ -100,6 +154,9 @@ export function renderSkiFrame(
       drawJump(ctx, screenX, screenY);
     }
   }
+
+  // ── Particles ──
+  updateAndDrawParticles(ctx, cameraY);
 
   // ── Players ──
   const playerList = Object.values(players);
@@ -236,9 +293,8 @@ function drawSkierTrick(
   if (player.spriteUrl) {
     const img = loadSprite(player.spriteUrl);
     if (img) {
-      // Cycle through all 3 frames during trick
-      const frame = Math.floor(Date.now() / 100) % 3;
-      drawSprite(ctx, player.spriteUrl, x, y, frame, SKIER_SCALE, false);
+      // Use frame 3 (trick pose) during trick animation
+      drawSprite(ctx, player.spriteUrl, x, y, 3, SKIER_SCALE, false);
       return;
     }
   }

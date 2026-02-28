@@ -1,5 +1,5 @@
 // Sprite sheet loader + animator
-// Each sprite sheet is 192x64 (3 frames of 64x64)
+// Sprite sheets: 256x64 (4 frames of 64x64) or legacy 192x64 (3 frames)
 
 const spriteCache = new Map<string, HTMLImageElement>();
 const loadingSprites = new Set<string>();
@@ -86,15 +86,19 @@ export function drawSprite(
   url: string,
   x: number,
   y: number,
-  frame: number, // 0, 1, or 2
+  frame: number, // 0, 1, 2, or 3 (trick)
   scale: number = 1,
   flipX: boolean = false
 ) {
   const img = loadSprite(url);
   if (!img) return;
 
-  const frameWidth = img.width / 3;
+  // Detect 4-frame (256x64) vs legacy 3-frame (192x64) sheets
+  const numFrames = (img.width / img.height) > 3.5 ? 4 : 3;
+  const frameWidth = img.width / numFrames;
   const frameHeight = img.height;
+  // Clamp frame index to available frames
+  const safeFrame = Math.min(frame, numFrames - 1);
   const drawWidth = frameWidth * scale;
   const drawHeight = frameHeight * scale;
 
@@ -104,13 +108,13 @@ export function drawSprite(
     ctx.scale(-1, 1);
     ctx.drawImage(
       img,
-      frame * frameWidth, 0, frameWidth, frameHeight,
+      safeFrame * frameWidth, 0, frameWidth, frameHeight,
       -drawWidth / 2, 0, drawWidth, drawHeight
     );
   } else {
     ctx.drawImage(
       img,
-      frame * frameWidth, 0, frameWidth, frameHeight,
+      safeFrame * frameWidth, 0, frameWidth, frameHeight,
       x - drawWidth / 2, y - drawHeight, drawWidth, drawHeight
     );
   }
