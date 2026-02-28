@@ -31,10 +31,10 @@ export interface SkiState {
   timeRemaining: number;
 }
 
-// ── Particle System ──
+// ── Particle System (screen-space) ──
 interface Particle {
-  x: number;
-  y: number;
+  x: number;  // screen X
+  y: number;  // screen Y
   vx: number;
   vy: number;
   life: number;
@@ -45,45 +45,48 @@ interface Particle {
 
 const particles: Particle[] = [];
 
-export function spawnJumpParticles(worldX: number, worldY: number) {
-  const colors = ['#FFD700', '#4ECDC4', '#FF6B6B', '#FFFFFF', '#A8E6CF'];
-  for (let i = 0; i < 16; i++) {
-    const angle = (Math.PI * 2 * i) / 16 + (Math.random() - 0.5) * 0.5;
-    const speed = 2 + Math.random() * 4;
+function spawnParticles(screenX: number, screenY: number, colors: string[], count: number) {
+  for (let i = 0; i < count; i++) {
+    const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.5;
+    const speed = 2 + Math.random() * 5;
     particles.push({
-      x: worldX,
-      y: worldY,
+      x: screenX,
+      y: screenY,
       vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed - 2, // slight upward bias
-      life: 20 + Math.random() * 15,
-      maxLife: 35,
+      vy: Math.sin(angle) * speed - 3,
+      life: 18 + Math.random() * 14,
+      maxLife: 32,
       size: 2 + Math.random() * 4,
       color: colors[Math.floor(Math.random() * colors.length)],
     });
   }
 }
 
-function updateAndDrawParticles(ctx: CanvasRenderingContext2D, cameraY: number) {
+function updateAndDrawParticles(ctx: CanvasRenderingContext2D) {
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
     p.x += p.vx;
     p.y += p.vy;
-    p.vy += 0.15; // gravity
+    p.vy += 0.18; // gravity
+    p.vx *= 0.98; // drag
     p.life--;
     if (p.life <= 0) {
       particles.splice(i, 1);
       continue;
     }
-    const screenX = p.x;
-    const screenY = p.y - cameraY;
-    if (screenY < -50 || screenY > CANVAS_HEIGHT + 50) continue;
     const alpha = p.life / p.maxLife;
     ctx.globalAlpha = alpha;
     ctx.fillStyle = p.color;
-    ctx.fillRect(screenX - p.size / 2, screenY - p.size / 2, p.size, p.size);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size * alpha, 0, Math.PI * 2);
+    ctx.fill();
   }
   ctx.globalAlpha = 1;
 }
+
+// Track previous trickTimer per player to detect transitions inside the render loop
+const prevTrick: Record<string, number> = {};
+const prevWipeout: Record<string, number> = {};
 
 // Procedural snow dots (fixed seed for stability)
 const snowDots: { x: number; y: number; size: number }[] = [];
@@ -155,9 +158,6 @@ export function renderSkiFrame(
     }
   }
 
-  // ── Particles ──
-  updateAndDrawParticles(ctx, cameraY);
-
   // ── Players ──
   const playerList = Object.values(players);
   for (const player of playerList) {
@@ -165,20 +165,34 @@ export function renderSkiFrame(
     const screenY = player.y - cameraY;
     if (screenY < -100 || screenY > h + 100) continue;
 
+    // Detect state transitions for particles
+    const pt = prevTrick[player.id] ?? 0;
+    const pw = prevWipeout[player.id] ?? 0;
+    if (player.trickTimer > 0 && pt === 0) {
+      // Jump! — sparkle burst
+      spawnParticles(screenX, screenY, ['#FFD700', '#4ECDC4', '#FF6B6B', '#FFFFFF', '#A8E6CF'], 18);
+    }
+    if (player.wipeoutTimer > 0 && pw === 0) {
+      // Crash! — snow/debris burst
+      spawnParticles(screenX, screenY, ['#FFFFFF', '#D0D8E0', '#B0B8C0', '#FF6B6B'], 12);
+    }
+    prevTrick[player.id] = player.trickTimer;
+    prevWipeout[player.id] = player.wipeoutTimer;
+
     // Wipeout — shake side-to-side, drift up to show slowing
     if (player.wipeoutTimer > 0) {
       const shake = Math.sin(player.wipeoutTimer * 1.5) * 8;
-      const driftUp = (45 - player.wipeoutTimer) * 0.6; // drift upward over time
+      const driftUp = (45 - player.wipeoutTimer) * 0.6;
       drawSkier(ctx, screenX + shake, screenY - driftUp, player);
     } else if (player.trickTimer > 0) {
-      // Trick animation: cycle through frames, scale up to show "air"
+      // Trick animation: scale up to show "air"
       const trickScale = 1.0 + 0.4 * Math.sin((player.trickTimer / 30) * Math.PI);
       ctx.save();
       ctx.translate(screenX, screenY);
       ctx.scale(trickScale, trickScale);
       drawSkierTrick(ctx, 0, 0, player);
       ctx.restore();
-      // "TRICK!" text
+      // "+100" text
       ctx.fillStyle = '#FFD700';
       ctx.font = 'bold 18px sans-serif';
       ctx.textAlign = 'center';
@@ -194,6 +208,9 @@ export function renderSkiFrame(
     const labelY = player.trickTimer > 0 ? screenY - 45 : screenY - 20;
     ctx.fillText(`${player.name} (${player.score})`, screenX, labelY);
   }
+
+  // ── Particles (drawn on top of players) ──
+  updateAndDrawParticles(ctx);
 
   // ── Yeti ──
   if (yeti) {

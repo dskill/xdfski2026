@@ -7,7 +7,6 @@ import JoinQRBadge from '../components/host/JoinQRBadge';
 import AnalogPadInput from '../components/controller/AnalogPadInput';
 import { startMusic, playJumpSound, playCrashSound } from '../audio/music';
 import type { SkiState } from '../rendering/skiRenderer';
-import { spawnJumpParticles } from '../rendering/skiRenderer';
 
 interface PlayerInfo {
   id: string;
@@ -74,17 +73,12 @@ export default function HostPage({ testMode = false }: Props) {
       }),
       addHandler('game:ski-state', (msg) => {
         // Detect events for sound effects
-        const players = (msg as any).players as Record<string, { x: number; y: number; wipeoutTimer: number; trickTimer: number; score: number }>;
+        const players = (msg as any).players as Record<string, { wipeoutTimer: number; trickTimer: number; score: number }>;
         const prev = prevPlayersRef.current;
         for (const [id, p] of Object.entries(players)) {
           const pp = prev[id];
           if (pp) {
-            // New trick started (trickTimer went from 0 to > 0)
-            if (p.trickTimer > 0 && pp.trickTimer === 0) {
-              playJumpSound();
-              spawnJumpParticles(p.x, p.y);
-            }
-            // New wipeout started (wipeoutTimer went from 0 to > 0)
+            if (p.trickTimer > 0 && pp.trickTimer === 0) playJumpSound();
             if (p.wipeoutTimer > 0 && pp.wipeoutTimer === 0) playCrashSound();
           }
         }
