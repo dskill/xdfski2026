@@ -89,8 +89,11 @@ export default function ControllerPage({ roomCode }: Props) {
     return () => removers.forEach(r => r());
   }, [addHandler]);
 
-  const handleShot = useCallback((dx: number, dy: number, _power: number) => {
-    send({ type: 'game:ski-input', dx, dy });
+  const handleShot = useCallback((dx: number, _dy: number, _power: number) => {
+    // Ski mode is left/right steering only. Ignore vertical drag on the client.
+    // Invert mapping so dragging left steers left, dragging right steers right.
+    const steer = Math.max(-1, Math.min(1, -dx / 120));
+    send({ type: 'game:ski-input', dx: steer, dy: 0 });
   }, [send]);
 
   const canShoot = status === 'playing' && skiAlive && skiWipeout === 0;

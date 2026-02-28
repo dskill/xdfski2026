@@ -215,8 +215,7 @@ function drawSkier(
       let frame = 0;
       if (player.vx < -1) frame = 1;
       else if (player.vx > 1) frame = 2;
-      const flipX = player.vx < -0.5;
-      drawSprite(ctx, player.spriteUrl, x, y, frame, 0.35, flipX);
+      drawSprite(ctx, player.spriteUrl, x, y, frame, 0.35, false);
       return;
     }
   }

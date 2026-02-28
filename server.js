@@ -46,13 +46,15 @@ const SKI_GRAVITY = 0.15;
 const SKI_DRAG = 0.995;
 const SKI_LATERAL_DRAG = 0.96;
 const SKI_MAX_SPEED = 15;
-const SKI_IMPULSE_SCALE = 0.3;
+const SKI_IMPULSE_SCALE = 3.0;
 const SKI_WIPEOUT_TICKS = 45;
 const SKI_COURSE_WIDTH = 1920;
-const SKI_OBSTACLE_BAND = 300;
-const SKI_DISTANCE_LIMIT = 3000;
+const SKI_OBSTACLE_BAND = 400;
+const SKI_DISTANCE_LIMIT = 50000;
 const SKI_ELIMINATION_MARGIN = 200;
-const SKI_YETI_SPAWN = 2000;
+const SKI_YETI_SPAWN = 12000;
+const SKI_YETI_SPEED = 16;
+const SKI_YETI_SPAWN_OFFSET = 120;
 const CANVAS_HEIGHT = 1080;
 
 // ─── Terrain Generation (same as client) ───
@@ -699,7 +701,7 @@ function startSki(room) {
     cameraY: 0,
     obstacles: [],
     yeti: null,
-    obstacleGenY: 400, // start generating obstacles ahead
+    obstacleGenY: 800, // start generating obstacles well ahead (give players room to build speed)
     rng: mulberry32(Date.now()),
   };
 
@@ -724,7 +726,7 @@ function startSki(room) {
 
 function generateObstacleBand(ski, y) {
   const rng = ski.rng;
-  const count = 3 + Math.floor(rng() * 5); // 3-7 obstacles per band
+  const count = 2 + Math.floor(rng() * 3); // 2-4 obstacles per band
   for (let i = 0; i < count; i++) {
     const roll = rng();
     let type, w, h;
@@ -852,7 +854,7 @@ function skiTick(roomId) {
   // Yeti logic
   const maxDistance = Math.max(...Object.values(game.players).filter(p => p.alive).map(p => p.distance));
   if (maxDistance > SKI_YETI_SPAWN && !ski.yeti) {
-    ski.yeti = { x: SKI_COURSE_WIDTH / 2, y: ski.cameraY - 100 };
+    ski.yeti = { x: SKI_COURSE_WIDTH / 2, y: ski.cameraY + SKI_YETI_SPAWN_OFFSET };
     console.log(`[SKI] Yeti spawned!`);
   }
 
@@ -868,7 +870,7 @@ function skiTick(roomId) {
       }
 
       // Move toward nearest player
-      const yetiSpeed = 8;
+      const yetiSpeed = SKI_YETI_SPEED;
       const dx = nearest.x - ski.yeti.x;
       const dy = nearest.y - ski.yeti.y;
       const dist = Math.sqrt(dx * dx + dy * dy);
@@ -1212,12 +1214,10 @@ wss.on('connection', (ws, req) => {
         const skiPlayer = room.game.players[user.id];
         if (!skiPlayer || !skiPlayer.alive || skiPlayer.wipeoutTimer > 0) break;
 
-        const { dx: sdx, dy: sdy } = message;
-        skiPlayer.vx += (sdx || 0) * SKI_IMPULSE_SCALE;
-        skiPlayer.vy += (sdy || 0) * SKI_IMPULSE_SCALE;
-        // Cap speed
-        if (skiPlayer.vy > SKI_MAX_SPEED) skiPlayer.vy = SKI_MAX_SPEED;
-        if (skiPlayer.vy < 0) skiPlayer.vy = 0;
+        // Ski mode steering is lateral only: vertical drag must not affect downhill speed.
+        const sdxRaw = Number(message.dx);
+        const sdx = Number.isFinite(sdxRaw) ? Math.max(-1, Math.min(1, sdxRaw)) : 0;
+        skiPlayer.vx += sdx * SKI_IMPULSE_SCALE;
         break;
       }
 

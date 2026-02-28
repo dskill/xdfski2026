@@ -44,7 +44,8 @@ export default function SlingshotInput({ onShot }: Props) {
     setDrag(prev => {
       if (!prev?.active) return prev;
       const pos = getPos(e);
-      return { ...prev, currentX: pos.x, currentY: pos.y };
+      // Ski steering is lateral only: lock drag visualization to startY.
+      return { ...prev, currentX: pos.x, currentY: prev.startY };
     });
   }, []);
 
@@ -54,13 +55,12 @@ export default function SlingshotInput({ onShot }: Props) {
       if (!prev?.active) return null;
 
       const dx = prev.startX - prev.currentX;
-      const dy = prev.startY - prev.currentY;
-      const dist = Math.sqrt(dx * dx + dy * dy);
+      const dist = Math.abs(dx);
 
       if (dist > 10) {
         // Map drag distance to power (max 200px → MAX_POWER)
         const power = Math.min(MAX_POWER, (dist / 200) * MAX_POWER);
-        onShot(dx, dy, power);
+        onShot(dx, 0, power);
       }
 
       return null;
@@ -68,22 +68,24 @@ export default function SlingshotInput({ onShot }: Props) {
   }, [onShot]);
 
   // Calculate visual feedback
-  let angle = 0;
   let power = 0;
   let arrowEndX = 0;
   let arrowEndY = 0;
 
   if (drag?.active) {
     const dx = drag.startX - drag.currentX;
-    const dy = drag.startY - drag.currentY;
-    const dist = Math.sqrt(dx * dx + dy * dy);
+    const dist = Math.abs(dx);
     power = Math.min(MAX_POWER, (dist / 200) * MAX_POWER);
-    angle = Math.atan2(dy, dx);
 
-    // Arrow points in the direction the ball will go (opposite of drag)
-    const arrowLen = Math.min(dist, 200);
-    arrowEndX = drag.startX + (dx / dist) * arrowLen * 0.5;
-    arrowEndY = drag.startY + (dy / dist) * arrowLen * 0.5;
+    if (dist > 0) {
+      // Arrow points in the steering direction (left/right only).
+      const arrowLen = Math.min(dist, 200);
+      arrowEndX = drag.startX + (dx / dist) * arrowLen * 0.5;
+      arrowEndY = drag.startY;
+    } else {
+      arrowEndX = drag.startX;
+      arrowEndY = drag.startY;
+    }
   }
 
   const powerPct = (power / MAX_POWER) * 100;
@@ -105,12 +107,13 @@ export default function SlingshotInput({ onShot }: Props) {
       {/* Instructions */}
       {!drag && (
         <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-          <p className="text-white/30 text-lg">Drag to aim</p>
-          <p className="text-white/20 text-sm">Release to shoot</p>
+          <p className="text-white/30 text-lg">Drag left/right to steer</p>
+          <p className="text-white/20 text-sm">Vertical drag is ignored</p>
           <svg className="w-16 h-16 text-white/20 mt-4" viewBox="0 0 64 64">
             <circle cx="32" cy="32" r="28" fill="none" stroke="currentColor" strokeWidth="2" strokeDasharray="8,6" />
-            <line x1="32" y1="32" x2="32" y2="8" stroke="currentColor" strokeWidth="2" />
-            <polygon points="26,12 32,4 38,12" fill="currentColor" />
+            <line x1="14" y1="32" x2="50" y2="32" stroke="currentColor" strokeWidth="2" />
+            <polygon points="18,26 10,32 18,38" fill="currentColor" />
+            <polygon points="46,26 54,32 46,38" fill="currentColor" />
           </svg>
         </div>
       )}
