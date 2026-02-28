@@ -6,6 +6,7 @@ import ScoreboardOverlay from '../components/host/ScoreboardOverlay';
 import CountdownOverlay from '../components/host/CountdownOverlay';
 import ResultsOverlay from '../components/host/ResultsOverlay';
 import JoinQRBadge from '../components/host/JoinQRBadge';
+import { startMusic, playChaosBlast, playSunkSound } from '../audio/music';
 import type { PlayerState } from '../core/types';
 
 interface PlayerInfo {
@@ -36,6 +37,7 @@ export default function HostPage() {
   const [results, setResults] = useState<Record<string, { name: string; strokes: number; total: number }> | null>(null);
   const [gameOverStandings, setGameOverStandings] = useState<{ id: string; name: string; color: string; total: number; scores: number[] }[] | null>(null);
   const [sunkMessage, setSunkMessage] = useState<string | null>(null);
+  const [chaosMessage, setChaosMessage] = useState<string | null>(null);
   const connectedRef = useRef(false);
 
   // Create room and connect
@@ -77,6 +79,7 @@ export default function HostPage() {
         setGamePhase('playing');
         setResults(null);
         setSunkMessage(null);
+        startMusic();
       }),
       addHandler('game:state', (msg) => {
         setPlayerStates(msg.players as Record<string, PlayerState>);
@@ -86,7 +89,13 @@ export default function HostPage() {
       }),
       addHandler('game:sunk', (msg) => {
         setSunkMessage(`${msg.playerName} sunk it in ${msg.strokes}!`);
+        playSunkSound();
         setTimeout(() => setSunkMessage(null), 3000);
+      }),
+      addHandler('game:chaos', (msg) => {
+        setChaosMessage(`${msg.blasterName} blasted ${msg.victimName}!`);
+        playChaosBlast();
+        setTimeout(() => setChaosMessage(null), 2000);
       }),
       addHandler('game:results', (msg) => {
         setResults(msg.scores as Record<string, { name: string; strokes: number; total: number }>);
@@ -170,6 +179,13 @@ export default function HostPage() {
       {sunkMessage && (
         <div className="absolute top-1/3 left-1/2 -translate-x-1/2 bg-amber-500/90 text-black font-bold text-3xl px-8 py-4 rounded-2xl animate-bounce">
           {sunkMessage}
+        </div>
+      )}
+
+      {/* Chaos notification */}
+      {chaosMessage && (
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 bg-red-600/90 text-white font-bold text-2xl px-8 py-4 rounded-2xl animate-bounce">
+          {chaosMessage}
         </div>
       )}
     </div>

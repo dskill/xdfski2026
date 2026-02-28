@@ -894,6 +894,32 @@ wss.on('connection', (ws, req) => {
         player.atRest = false;
         player.shotCount++;
 
+        // CHAOS: blast nearby balls in random directions
+        const BLAST_RADIUS = 80;
+        const BLAST_POWER_MIN = 8;
+        const BLAST_POWER_MAX = 25;
+        for (const other of Object.values(room.game.players)) {
+          if (other.id === player.id || other.sunk) continue;
+          const distX = other.ball.x - player.ball.x;
+          const distY = other.ball.y - player.ball.y;
+          const dist = Math.sqrt(distX * distX + distY * distY);
+          if (dist < BLAST_RADIUS) {
+            const angle = Math.random() * Math.PI * 2;
+            const blastPower = BLAST_POWER_MIN + Math.random() * (BLAST_POWER_MAX - BLAST_POWER_MIN);
+            other.ball.vx = Math.cos(angle) * blastPower;
+            other.ball.vy = Math.sin(angle) * blastPower - 5; // slight upward bias for fun
+            other.atRest = false;
+            console.log(`[CHAOS] ${player.name}'s shot blasted ${other.name}!`);
+            broadcastToRoom(room.id, {
+              type: 'game:chaos',
+              blasterId: player.id,
+              blasterName: player.name,
+              victimId: other.id,
+              victimName: other.name,
+            });
+          }
+        }
+
         console.log(`[SHOT] ${player.name}: power=${clampedPower.toFixed(1)}, dx=${dx.toFixed(2)}, dy=${dy.toFixed(2)}`);
         break;
       }
