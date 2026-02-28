@@ -80,6 +80,7 @@ export default function HostPage({ testMode = false }: Props) {
         setGamePhase('lobby');
         setGameOverStandings(null);
         setSkiState(null);
+        testStartRef.current = false;
       }),
     ];
     return () => removers.forEach(r => r());
