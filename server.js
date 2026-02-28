@@ -188,11 +188,18 @@ function stepBall(ball, heights, holeX, holeY, levelWidth) {
     atRest = true;
   }
 
+  // Hole gravity well: pull ball toward hole when nearby
+  const hDistToHole = Math.abs(x - holeX);
+  if (hDistToHole < HOLE_RADIUS * 2) {
+    const pullStrength = 0.3 * (1 - hDistToHole / (HOLE_RADIUS * 2));
+    vx += (holeX - x) > 0 ? pullStrength : -pullStrength;
+  }
+
   // Hole detection
   const distToHole = Math.sqrt((x - holeX) ** 2 + (y - (holeY - BALL_RADIUS)) ** 2);
   if (distToHole < HOLE_RADIUS) {
     const speed = Math.sqrt(vx * vx + vy * vy);
-    if (speed < 10) {
+    if (speed < 20) {
       sunk = true;
       x = holeX;
       y = holeY - BALL_RADIUS;
@@ -594,36 +601,6 @@ function gameTick(roomId) {
       }
     }
 
-    // Results → next hole or game over
-    if (game.phase === 'results') {
-      const elapsed = (Date.now() - game.resultsStartTime) / 1000;
-      if (elapsed >= RESULTS_SECONDS) {
-        game.holeNumber++;
-        if (game.holeNumber > TOTAL_HOLES) {
-          game.phase = 'game_over';
-          console.log(`[PHASE] Room ${roomId}: game_over`);
-
-          // Calculate final standings
-          const standings = Object.values(game.players)
-            .map(p => ({ id: p.id, name: p.name, color: p.color, total: p.scores.reduce((a, b) => a + b, 0), scores: p.scores }))
-            .sort((a, b) => a.total - b.total);
-
-          broadcastToRoom(roomId, {
-            type: 'game:over',
-            standings,
-          });
-
-          // Stop game loop
-          if (room.gameInterval) {
-            clearInterval(room.gameInterval);
-            room.gameInterval = null;
-          }
-        } else {
-          startHole(room);
-        }
-      }
-    }
-
     // Broadcast state at tick rate (only during active play)
     if (game.phase === 'playing' || game.phase === 'countdown') {
       const playerStates = {};
@@ -648,6 +625,37 @@ function gameTick(roomId) {
         countdown: game.countdown,
         holeNumber: game.holeNumber,
       });
+    }
+  }
+
+  // Results → next hole or game over (OUTSIDE playing/countdown guard so it always runs)
+  if (game.phase === 'results') {
+    const elapsed = (Date.now() - game.resultsStartTime) / 1000;
+    if (elapsed >= RESULTS_SECONDS) {
+      game.holeNumber++;
+      if (game.holeNumber > TOTAL_HOLES) {
+        game.phase = 'game_over';
+        console.log(`[PHASE] Room ${roomId}: game_over`);
+
+        // Calculate final standings
+        const standings = Object.values(game.players)
+          .map(p => ({ id: p.id, name: p.name, color: p.color, total: p.scores.reduce((a, b) => a + b, 0), scores: p.scores }))
+          .sort((a, b) => a.total - b.total);
+
+        broadcastToRoom(roomId, {
+          type: 'game:over',
+          standings,
+        });
+
+        // Stop game loop
+        if (room.gameInterval) {
+          clearInterval(room.gameInterval);
+          room.gameInterval = null;
+        }
+      } else {
+        console.log(`[PHASE] Room ${roomId}: advancing to hole ${game.holeNumber}`);
+        startHole(room);
+      }
     }
   }
 }
