@@ -34,7 +34,7 @@ const COUNTDOWN_SECONDS = 10;
 const RESULTS_SECONDS = 3;
 const MAX_HOLE_SECONDS = 60;
 const MAX_POWER = 180;
-const GRAVITY = 1.2;
+const GRAVITY = 0.6;
 const BOUNCE_DAMPING = 0.45;
 const FRICTION = 0.98;
 const REST_THRESHOLD = 0.5;
@@ -59,14 +59,16 @@ function generateTerrain(seed) {
   const canvasH = 1080;
   const padding = 120;
 
-  const minY = canvasH * 0.4;
-  const maxY = canvasH * 0.85;
+  const midY = canvasH * 0.65;
+  const spread = canvasH * 0.1; // much flatter — only ±10% of canvas height
+  const minY = midY - spread;
+  const maxY = midY + spread;
 
-  // Polygon vertices
-  const numVerts = 6 + Math.floor(rng() * 7);
+  // Polygon vertices — fewer for gentler terrain
+  const numVerts = 4 + Math.floor(rng() * 4);
   const verts = [];
 
-  const teeEndY = minY + (maxY - minY) * (0.4 + rng() * 0.3);
+  const teeEndY = midY + (rng() - 0.5) * spread;
   verts.push({ x: 0, y: teeEndY });
 
   for (let i = 1; i < numVerts - 1; i++) {
@@ -74,7 +76,7 @@ function generateTerrain(seed) {
     verts.push({ x: t * width, y: minY + rng() * (maxY - minY) });
   }
 
-  const holeEndY = minY + (maxY - minY) * (0.4 + rng() * 0.3);
+  const holeEndY = midY + (rng() - 0.5) * spread;
   verts.push({ x: width - 1, y: holeEndY });
 
   verts.sort((a, b) => a.x - b.x);
