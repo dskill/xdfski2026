@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
+const RETRO = "'Press Start 2P', monospace";
+
 interface Props {
   roomId: string | null;
   players: { id: string; name: string; role: string }[];
@@ -35,18 +37,34 @@ export default function LobbyOverlay({ roomId, players, onStart }: Props) {
   const playerCount = players.filter(p => p.role !== 'host').length;
 
   return (
-    <div className="absolute inset-0 bg-black/80 flex flex-col items-center justify-center gap-6 p-8">
-      <h1 className="text-5xl font-bold text-cyan-400">X Unofficial DF Ski Trip 2026</h1>
-      <p className="text-xl text-cyan-200/70">Scan to join from your phone</p>
+    <div
+      className="absolute inset-0 bg-black/85 flex flex-col items-center justify-center gap-6 p-8"
+      style={{ fontFamily: RETRO }}
+    >
+      <h1 style={{ fontSize: '28px', color: '#22d3ee', textShadow: '3px 3px 0 #0e7490, -1px -1px 0 #000' }}>
+        SKI TRIP 2026
+      </h1>
+      <p style={{ fontSize: '10px', color: 'rgba(165,225,240,0.6)', letterSpacing: '2px' }}>
+        SCAN TO JOIN FROM YOUR PHONE
+      </p>
 
       {roomId && (
         <div className="flex flex-col items-center gap-4">
-          <canvas ref={qrRef} className="rounded-xl" />
-          <div className="bg-white/10 rounded-xl px-8 py-4">
-            <p className="text-white/50 text-sm text-center">Room Code</p>
-            <p className="text-4xl font-bold tracking-[0.3em] text-cyan-400">{roomId}</p>
+          <canvas ref={qrRef} style={{ borderRadius: '4px' }} />
+          <div style={{
+            background: 'rgba(255,255,255,0.05)',
+            border: '3px solid rgba(255,255,255,0.15)',
+            borderRadius: '4px',
+            padding: '16px 32px',
+          }}>
+            <p style={{ fontSize: '8px', color: 'rgba(255,255,255,0.4)', textAlign: 'center', marginBottom: '8px', letterSpacing: '2px' }}>
+              ROOM CODE
+            </p>
+            <p style={{ fontSize: '32px', color: '#22d3ee', letterSpacing: '0.3em', textAlign: 'center', textShadow: '2px 2px 0 rgba(0,0,0,0.5)' }}>
+              {roomId}
+            </p>
           </div>
-          <p className="text-white/40 text-xs">{joinUrl}</p>
+          <p style={{ fontSize: '7px', color: 'rgba(255,255,255,0.3)' }}>{joinUrl}</p>
         </div>
       )}
 
@@ -55,21 +73,42 @@ export default function LobbyOverlay({ roomId, players, onStart }: Props) {
         {players.filter(p => p.role !== 'host').map(p => (
           <div
             key={p.id}
-            className="bg-white/10 rounded-lg px-4 py-2 text-white"
+            style={{
+              background: 'rgba(255,255,255,0.05)',
+              border: '2px solid rgba(255,255,255,0.15)',
+              borderRadius: '4px',
+              padding: '8px 16px',
+              color: 'white',
+              fontSize: '10px',
+            }}
           >
             {p.name}
           </div>
         ))}
       </div>
 
-      <p className="text-white/50">{playerCount} player{playerCount !== 1 ? 's' : ''} joined</p>
+      <p style={{ fontSize: '9px', color: 'rgba(255,255,255,0.4)', letterSpacing: '1px' }}>
+        {playerCount} PLAYER{playerCount !== 1 ? 'S' : ''} JOINED
+      </p>
 
       <button
         onClick={onStart}
         disabled={playerCount === 0}
-        className="bg-cyan-500 hover:bg-cyan-400 disabled:bg-gray-600 disabled:cursor-not-allowed text-black font-bold py-4 px-12 rounded-xl text-xl transition-colors"
+        style={{
+          fontFamily: RETRO,
+          fontSize: '14px',
+          padding: '16px 48px',
+          background: playerCount === 0 ? '#374151' : '#06b6d4',
+          color: playerCount === 0 ? '#6b7280' : '#000',
+          border: `3px solid ${playerCount === 0 ? '#4b5563' : '#22d3ee'}`,
+          borderRadius: '4px',
+          cursor: playerCount === 0 ? 'not-allowed' : 'pointer',
+          textShadow: playerCount === 0 ? 'none' : '1px 1px 0 rgba(255,255,255,0.3)',
+          letterSpacing: '2px',
+          transition: 'all 150ms',
+        }}
       >
-        Start Ski Race
+        START RACE
       </button>
     </div>
   );

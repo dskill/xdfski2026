@@ -1,5 +1,7 @@
-import { useState, useRef } from 'react';
+import { useState } from 'react';
 import SelfieCapture from '../components/controller/SelfieCapture';
+
+const RETRO = "'Press Start 2P', monospace";
 
 interface Props {
   initialRoomCode: string;
@@ -56,35 +58,64 @@ export default function JoinPage({ initialRoomCode }: Props) {
     window.location.hash = `/play/${roomCode}`;
   };
 
+  const inputStyle = {
+    fontFamily: RETRO,
+    fontSize: '10px',
+    background: 'rgba(255,255,255,0.05)',
+    border: '2px solid rgba(255,255,255,0.15)',
+    borderRadius: '4px',
+    padding: '12px 16px',
+    textAlign: 'center' as const,
+    color: 'white',
+    outline: 'none',
+    width: '100%',
+  };
+
   return (
-    <div className="flex flex-col items-center justify-center h-full p-6 gap-6">
-      <h1 className="text-3xl font-bold text-amber-400">Join Game</h1>
+    <div
+      className="flex flex-col items-center justify-center h-full p-6 gap-6"
+      style={{ fontFamily: RETRO }}
+    >
+      <h1 style={{ fontSize: '18px', color: '#f59e0b', textShadow: '2px 2px 0 #92400e' }}>
+        JOIN GAME
+      </h1>
 
       {step === 'code' && (
         <div className="flex flex-col gap-4 w-full max-w-xs">
           <input
             type="text"
-            placeholder="Room Code"
+            placeholder="ROOM CODE"
             value={roomCode}
             onChange={e => setRoomCode(e.target.value.toUpperCase().slice(0, 4))}
-            className="bg-white/10 border border-white/20 rounded-xl px-4 py-3 text-center text-2xl tracking-widest uppercase text-white placeholder-white/30 focus:outline-none focus:border-amber-400"
+            style={{ ...inputStyle, fontSize: '18px', letterSpacing: '0.3em', textTransform: 'uppercase' }}
             maxLength={4}
             autoFocus
           />
           <input
             type="text"
-            placeholder="Your Name"
+            placeholder="YOUR NAME"
             value={name}
             onChange={e => setName(e.target.value.slice(0, 16))}
-            className="bg-white/10 border border-white/20 rounded-xl px-4 py-3 text-center text-lg text-white placeholder-white/30 focus:outline-none focus:border-amber-400"
+            style={inputStyle}
             maxLength={16}
           />
-          {error && <p className="text-red-400 text-center text-sm">{error}</p>}
+          {error && <p style={{ fontSize: '8px', color: '#f87171', textAlign: 'center' }}>{error}</p>}
           <button
             onClick={handleSubmitCode}
-            className="bg-amber-500 hover:bg-amber-400 text-black font-bold py-3 px-6 rounded-xl text-lg transition-colors"
+            style={{
+              fontFamily: RETRO,
+              fontSize: '12px',
+              padding: '14px 24px',
+              background: '#f59e0b',
+              color: '#000',
+              border: '3px solid #fbbf24',
+              borderRadius: '4px',
+              cursor: 'pointer',
+              letterSpacing: '2px',
+              textShadow: '1px 1px 0 rgba(255,255,255,0.3)',
+            }}
           >
-            Next
+            NEXT
           </button>
         </div>
       )}
@@ -93,37 +124,47 @@ export default function JoinPage({ initialRoomCode }: Props) {
         <div className="flex flex-col items-center gap-4 w-full max-w-sm">
           <input
             type="text"
-            placeholder="Your Name"
+            placeholder="YOUR NAME"
             value={name}
             onChange={e => setName(e.target.value.slice(0, 16))}
-            className="bg-white/10 border border-white/20 rounded-xl px-4 py-3 text-center text-lg text-white placeholder-white/30 focus:outline-none focus:border-amber-400 w-full"
+            style={inputStyle}
             maxLength={16}
             autoFocus={!!initialRoomCode}
           />
           <input
             type="text"
-            placeholder="What are you wearing? (e.g. red hoodie, sunglasses)"
+            placeholder="WHAT ARE YOU WEARING?"
             value={clothing}
             onChange={e => setClothing(e.target.value.slice(0, 100))}
-            className="bg-white/10 border border-white/20 rounded-xl px-4 py-3 text-center text-sm text-white placeholder-white/30 focus:outline-none focus:border-amber-400 w-full"
+            style={{ ...inputStyle, fontSize: '8px' }}
             maxLength={100}
           />
           <input
             type="text"
-            placeholder="Your trick move! (e.g. dabbing, backflip, handstand)"
+            placeholder="YOUR TRICK MOVE!"
             value={trickMove}
             onChange={e => setTrickMove(e.target.value.slice(0, 80))}
-            className="bg-white/10 border border-cyan-500/30 rounded-xl px-4 py-3 text-center text-sm text-white placeholder-white/30 focus:outline-none focus:border-cyan-400 w-full"
+            style={{ ...inputStyle, fontSize: '8px', borderColor: 'rgba(6,182,212,0.3)' }}
             maxLength={80}
           />
-          {error && <p className="text-red-400 text-center text-sm">{error}</p>}
-          <p className="text-amber-200/70 text-center">Take a selfie for your pixel art character!</p>
+          {error && <p style={{ fontSize: '8px', color: '#f87171', textAlign: 'center' }}>{error}</p>}
+          <p style={{ fontSize: '8px', color: 'rgba(251,191,36,0.6)', textAlign: 'center' }}>
+            TAKE A SELFIE FOR YOUR PIXEL CHARACTER!
+          </p>
           <SelfieCapture onCapture={handleSelfieComplete} />
           <button
             onClick={handleSkipSelfie}
-            className="text-white/50 underline text-sm"
+            style={{
+              fontFamily: RETRO,
+              fontSize: '8px',
+              color: 'rgba(255,255,255,0.4)',
+              background: 'none',
+              border: 'none',
+              textDecoration: 'underline',
+              cursor: 'pointer',
+            }}
           >
-            Skip selfie
+            SKIP SELFIE
           </button>
         </div>
       )}
