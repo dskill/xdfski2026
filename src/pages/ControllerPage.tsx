@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useWebSocket } from '../network/useWebSocket';
-import SlingshotInput from '../components/controller/SlingshotInput';
+import AnalogPadInput from '../components/controller/AnalogPadInput';
 import { generateSprite } from '../sprites/api';
 
 interface Props {
@@ -89,11 +89,8 @@ export default function ControllerPage({ roomCode }: Props) {
     return () => removers.forEach(r => r());
   }, [addHandler]);
 
-  const handleShot = useCallback((dx: number, _dy: number, _power: number) => {
-    // Ski mode is left/right steering only. Ignore vertical drag on the client.
-    // Invert mapping so dragging left steers left, dragging right steers right.
-    const steer = Math.max(-1, Math.min(1, -dx / 120));
-    send({ type: 'game:ski-input', dx: steer, dy: 0 });
+  const handleAnalog = useCallback((dx: number, dy: number, _magnitude: number) => {
+    send({ type: 'game:ski-input', dx, dy });
   }, [send]);
 
   const canShoot = status === 'playing' && skiAlive && skiWipeout === 0;
@@ -162,7 +159,7 @@ export default function ControllerPage({ roomCode }: Props) {
       {/* Slingshot Input Area */}
       <div className="w-full" style={{ height: '50vh' }}>
         {canShoot ? (
-          <SlingshotInput onShot={handleShot} />
+          <AnalogPadInput onInput={handleAnalog} />
         ) : (
           <div className="flex items-center justify-center h-full">
             {status === 'playing' && skiWipeout > 0 && (

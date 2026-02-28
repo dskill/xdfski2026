@@ -27,6 +27,8 @@ export default function HostPage({ testMode = false }: Props) {
   const connectedRef = useRef(false);
   const testStartRef = useRef(false);
   const [hasJoined, setHasJoined] = useState(false);
+  const keyStateRef = useRef({ up: false, down: false, left: false, right: false });
+  const testInputInterval = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Create room and connect
   useEffect(() => {
@@ -107,6 +109,106 @@ export default function HostPage({ testMode = false }: Props) {
     testStartRef.current = true;
   }, [testMode, hasJoined, roomId, send]);
 
+  useEffect(() => {
+    if (!testMode || gamePhase !== 'playing') {
+      if (testInputInterval.current) {
+        clearInterval(testInputInterval.current);
+        testInputInterval.current = null;
+      }
+      return;
+    }
+
+    const sendAxis = () => {
+      const keys = keyStateRef.current;
+      const dx = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+      const dy = (keys.down ? 1 : 0) - (keys.up ? 1 : 0);
+
+      if (dx === 0 && dy === 0) {
+        if (testInputInterval.current) {
+          clearInterval(testInputInterval.current);
+          testInputInterval.current = null;
+        }
+        return;
+      }
+
+      send({ type: 'game:ski-input', dx, dy });
+    };
+
+    const startLoop = () => {
+      if (testInputInterval.current) return;
+      sendAxis();
+      testInputInterval.current = setInterval(sendAxis, 70);
+    };
+
+    const stopLoop = () => {
+      if (testInputInterval.current) {
+        clearInterval(testInputInterval.current);
+        testInputInterval.current = null;
+      }
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'ArrowLeft' || event.key === 'a' || event.key === 'A') {
+        event.preventDefault();
+        if (!keyStateRef.current.left) {
+          keyStateRef.current.left = true;
+          startLoop();
+        }
+      } else if (event.key === 'ArrowRight' || event.key === 'd' || event.key === 'D') {
+        event.preventDefault();
+        if (!keyStateRef.current.right) {
+          keyStateRef.current.right = true;
+          startLoop();
+        }
+      } else if (event.key === 'ArrowUp' || event.key === 'w' || event.key === 'W') {
+        event.preventDefault();
+        if (!keyStateRef.current.up) {
+          keyStateRef.current.up = true;
+          startLoop();
+        }
+      } else if (event.key === 'ArrowDown' || event.key === 's' || event.key === 'S') {
+        event.preventDefault();
+        if (!keyStateRef.current.down) {
+          keyStateRef.current.down = true;
+          startLoop();
+        }
+      }
+    };
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === 'ArrowLeft' || event.key === 'a' || event.key === 'A') {
+        event.preventDefault();
+        keyStateRef.current.left = false;
+      } else if (event.key === 'ArrowRight' || event.key === 'd' || event.key === 'D') {
+        event.preventDefault();
+        keyStateRef.current.right = false;
+      } else if (event.key === 'ArrowUp' || event.key === 'w' || event.key === 'W') {
+        event.preventDefault();
+        keyStateRef.current.up = false;
+      } else if (event.key === 'ArrowDown' || event.key === 's' || event.key === 'S') {
+        event.preventDefault();
+        keyStateRef.current.down = false;
+      } else {
+        return;
+      }
+
+      const hasAnyKey = keyStateRef.current.left || keyStateRef.current.right
+        || keyStateRef.current.up || keyStateRef.current.down;
+      if (!hasAnyKey) {
+        stopLoop();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+
+    return () => {
+      stopLoop();
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [testMode, gamePhase, send]);
+
   return (
     <div className="w-full h-full relative overflow-hidden bg-black">
       <SkiCanvas skiState={skiState} phase={gamePhase} />
@@ -125,6 +227,12 @@ export default function HostPage({ testMode = false }: Props) {
 
       {gamePhase !== 'lobby' && roomId && (
         <JoinQRBadge roomId={roomId} />
+      )}
+
+      {testMode && gamePhase === 'playing' && (
+        <div className="absolute top-4 left-4 bg-black/50 rounded-xl px-3 py-2 text-white/80 text-sm">
+          Use Arrow Keys (or WASD) to steer
+        </div>
       )}
     </div>
   );

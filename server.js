@@ -47,6 +47,7 @@ const SKI_DRAG = 0.995;
 const SKI_LATERAL_DRAG = 0.96;
 const SKI_MAX_SPEED = 15;
 const SKI_IMPULSE_SCALE = 3.0;
+const SKI_VERTICAL_IMPULSE_SCALE = 2.0;
 const SKI_WIPEOUT_TICKS = 45;
 const SKI_COURSE_WIDTH = 1920;
 const SKI_OBSTACLE_BAND = 400;
@@ -1253,7 +1254,12 @@ wss.on('connection', (ws, req) => {
         // Ski mode steering is lateral only: vertical drag must not affect downhill speed.
         const sdxRaw = Number(message.dx);
         const sdx = Number.isFinite(sdxRaw) ? Math.max(-1, Math.min(1, sdxRaw)) : 0;
+        const sdyRaw = Number(message.dy);
+        const sdy = Number.isFinite(sdyRaw) ? Math.max(-1, Math.min(1, sdyRaw)) : 0;
         skiPlayer.vx += sdx * SKI_IMPULSE_SCALE;
+        skiPlayer.vy += sdy * SKI_VERTICAL_IMPULSE_SCALE;
+        if (skiPlayer.vy < 0.5) skiPlayer.vy = 0.5;
+        if (skiPlayer.vy > SKI_MAX_SPEED) skiPlayer.vy = SKI_MAX_SPEED;
         break;
       }
 
