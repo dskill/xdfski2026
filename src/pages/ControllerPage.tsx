@@ -110,7 +110,7 @@ export default function ControllerPage({ roomCode }: Props) {
   const handleInvite = async () => {
     if (navigator.share) {
       try {
-        await navigator.share({ title: 'XDF SKI TRIP 2026', text: `Join my game!`, url: joinUrl });
+        await navigator.share({ title: 'X Unofficial DF Ski Trip 2026', text: `Join my game!`, url: joinUrl });
       } catch {}
     } else {
       await navigator.clipboard.writeText(joinUrl);

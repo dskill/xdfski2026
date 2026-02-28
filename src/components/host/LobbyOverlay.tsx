@@ -36,7 +36,7 @@ export default function LobbyOverlay({ roomId, players, onStart }: Props) {
 
   return (
     <div className="absolute inset-0 bg-black/80 flex flex-col items-center justify-center gap-6 p-8">
-      <h1 className="text-5xl font-bold text-amber-400">XDF SKI TRIP 2026</h1>
+      <h1 className="text-5xl font-bold text-amber-400">X Unofficial DF Ski Trip 2026</h1>
       <p className="text-xl text-amber-200/70">Scan to join from your phone</p>
 
       {roomId && (

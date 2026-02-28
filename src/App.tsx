@@ -33,7 +33,7 @@ export default function App() {
     default:
       return (
         <div className="flex flex-col items-center justify-center h-full gap-8 p-8">
-          <h1 className="text-5xl font-bold text-amber-400">XDF SKI TRIP 2026</h1>
+          <h1 className="text-5xl font-bold text-amber-400">X Unofficial DF Ski Trip 2026</h1>
           <p className="text-lg text-amber-200/50 italic">inspired by desert golf</p>
           <div className="flex flex-col gap-4 w-64">
             <a
