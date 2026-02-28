@@ -1248,7 +1248,8 @@ wss.on('connection', (ws, req) => {
       // ── Ski player steering input ──
       case 'game:ski-input': {
         if (!room.game || room.game.gameMode !== 'ski' || room.game.phase !== 'playing') break;
-        const skiPlayer = room.game.players[user.id];
+        // In test mode, the host controls the test player (ID is `${user.id}-test`)
+        const skiPlayer = room.game.players[user.id] || room.game.players[`${user.id}-test`];
         if (!skiPlayer || !skiPlayer.alive || skiPlayer.wipeoutTimer > 0) break;
 
         // Ski mode steering is lateral only: vertical drag must not affect downhill speed.

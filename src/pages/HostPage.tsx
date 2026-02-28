@@ -4,6 +4,7 @@ import SkiCanvas from '../components/host/SkiCanvas';
 import LobbyOverlay from '../components/host/LobbyOverlay';
 import ScoreboardOverlay from '../components/host/ScoreboardOverlay';
 import JoinQRBadge from '../components/host/JoinQRBadge';
+import AnalogPadInput from '../components/controller/AnalogPadInput';
 import { startMusic } from '../audio/music';
 import type { SkiState } from '../rendering/skiRenderer';
 
@@ -94,6 +95,10 @@ export default function HostPage({ testMode = false }: Props) {
 
   const handleRestart = useCallback(() => {
     send({ type: 'game:restart' });
+  }, [send]);
+
+  const handleTestAnalog = useCallback((dx: number, dy: number, _magnitude: number) => {
+    send({ type: 'game:ski-input', dx, dy });
   }, [send]);
 
   useEffect(() => {
@@ -230,8 +235,8 @@ export default function HostPage({ testMode = false }: Props) {
       )}
 
       {testMode && gamePhase === 'playing' && (
-        <div className="absolute top-4 left-4 bg-black/50 rounded-xl px-3 py-2 text-white/80 text-sm">
-          Use Arrow Keys (or WASD) to steer
+        <div className="absolute bottom-4 right-4 w-48 h-48 bg-black/30 rounded-2xl backdrop-blur-sm">
+          <AnalogPadInput onInput={handleTestAnalog} />
         </div>
       )}
     </div>
