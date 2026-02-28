@@ -41,6 +41,20 @@ const REST_THRESHOLD = 0.5;
 const BALL_RADIUS = 8;
 const HOLE_RADIUS = 16;
 
+// ─── Ski Mode Constants ───
+const SKI_GRAVITY = 0.15;
+const SKI_DRAG = 0.995;
+const SKI_LATERAL_DRAG = 0.96;
+const SKI_MAX_SPEED = 15;
+const SKI_IMPULSE_SCALE = 0.3;
+const SKI_WIPEOUT_TICKS = 45;
+const SKI_COURSE_WIDTH = 1920;
+const SKI_OBSTACLE_BAND = 300;
+const SKI_DISTANCE_LIMIT = 3000;
+const SKI_ELIMINATION_MARGIN = 200;
+const SKI_YETI_SPAWN = 2000;
+const CANVAS_HEIGHT = 1080;
+
 // ─── Terrain Generation (same as client) ───
 
 function mulberry32(seed) {
@@ -352,17 +366,18 @@ const requestHandler = async (req, res) => {
         const mimeType = `image/${base64Match[1]}`;
         const base64Data = base64Match[2];
 
-        let prompt = `Convert this selfie photo into a pixel art character sprite sheet for a 2D golf game.
+        let prompt = `Convert this selfie photo into a pixel art character sprite sheet for a 2D skiing game.
 Create a horizontal sprite sheet with exactly 3 frames, each 64x64 pixels (total 192x64).
-Frame 1: Character standing idle, facing right
-Frame 2: Character in backswing pose (golf club pulled back)
-Frame 3: Character in follow-through pose (golf club swung forward)
+Frame 1: Character skiing straight downhill, facing the viewer
+Frame 2: Character leaning left (turning left on skis)
+Frame 3: Character leaning right (turning right on skis)
 
+The character should be wearing ski gear: goggles, ski jacket, ski pants, and holding ski poles. They should be on skis.
 Style: 16-bit retro pixel art, bright colors, clean outlines, solid pure white (#FFFFFF) background.
 The character should be recognizable as the person in the photo but stylized as pixel art.
 Output ONLY the sprite sheet image, no text.`;
         if (clothingDescription && clothingDescription.trim()) {
-          prompt += `\nThe character should be wearing: ${clothingDescription.trim()}`;
+          prompt += `\nAdditional clothing details: ${clothingDescription.trim()}`;
         }
 
         const geminiRes = await fetch(
@@ -674,6 +689,265 @@ function gameTick(roomId) {
   }
 }
 
+// ─── Ski Game Logic ───
+
+function startSki(room) {
+  const playerIds = Object.keys(room.game.players);
+  const spread = Math.min(60, 400 / Math.max(playerIds.length, 1));
+
+  room.game.ski = {
+    cameraY: 0,
+    obstacles: [],
+    yeti: null,
+    obstacleGenY: 400, // start generating obstacles ahead
+    rng: mulberry32(Date.now()),
+  };
+
+  playerIds.forEach((id, i) => {
+    const player = room.game.players[id];
+    player.x = (SKI_COURSE_WIDTH / 2) + (i - (playerIds.length - 1) / 2) * spread;
+    player.y = 100;
+    player.vx = 0;
+    player.vy = 2;
+    player.alive = true;
+    player.distance = 0;
+    player.wipeoutTimer = 0;
+  });
+
+  room.game.phase = 'playing';
+
+  broadcastToRoom(room.id, {
+    type: 'game:ski-start',
+    courseWidth: SKI_COURSE_WIDTH,
+  });
+}
+
+function generateObstacleBand(ski, y) {
+  const rng = ski.rng;
+  const count = 3 + Math.floor(rng() * 5); // 3-7 obstacles per band
+  for (let i = 0; i < count; i++) {
+    const roll = rng();
+    let type, w, h;
+    if (roll < 0.60) {
+      type = 'tree'; w = 30; h = 30;
+    } else if (roll < 0.85) {
+      type = 'rock'; w = 25; h = 25;
+    } else {
+      type = 'jump'; w = 40; h = 20;
+    }
+    ski.obstacles.push({
+      type,
+      x: 40 + rng() * (SKI_COURSE_WIDTH - 80),
+      y: y + rng() * SKI_OBSTACLE_BAND,
+      w, h,
+    });
+  }
+}
+
+function skiTick(roomId) {
+  const room = rooms.get(roomId);
+  if (!room || !room.game || room.game.phase !== 'playing') return;
+  const { game } = room;
+  const ski = game.ski;
+  if (!ski) return;
+
+  const alivePlayers = [];
+
+  // Step physics for each alive player
+  for (const player of Object.values(game.players)) {
+    if (!player.alive) continue;
+
+    if (player.wipeoutTimer > 0) {
+      player.wipeoutTimer--;
+      // Slow drift during wipeout
+      player.vy = Math.max(1, player.vy * 0.98);
+      player.vx *= 0.9;
+      player.x += player.vx;
+      player.y += player.vy;
+    } else {
+      // Gravity pull downhill
+      player.vy += SKI_GRAVITY;
+      if (player.vy > SKI_MAX_SPEED) player.vy = SKI_MAX_SPEED;
+
+      // Drag
+      player.vy *= SKI_DRAG;
+      player.vx *= SKI_LATERAL_DRAG;
+
+      // Move
+      player.x += player.vx;
+      player.y += player.vy;
+
+      // Clamp to course bounds
+      if (player.x < 0) { player.x = 0; player.vx = Math.abs(player.vx) * 0.5; }
+      if (player.x > SKI_COURSE_WIDTH) { player.x = SKI_COURSE_WIDTH; player.vx = -Math.abs(player.vx) * 0.5; }
+    }
+
+    player.distance = Math.floor(player.y);
+    alivePlayers.push(player);
+  }
+
+  if (alivePlayers.length === 0) {
+    // All eliminated — game over
+    endSkiGame(room);
+    return;
+  }
+
+  // Camera follows median player
+  const sortedY = alivePlayers.map(p => p.y).sort((a, b) => a - b);
+  const medianY = sortedY[Math.floor(sortedY.length / 2)];
+  ski.cameraY = medianY - CANVAS_HEIGHT * 0.3;
+
+  // Generate obstacles ahead of camera
+  while (ski.obstacleGenY < ski.cameraY + CANVAS_HEIGHT + 400) {
+    generateObstacleBand(ski, ski.obstacleGenY);
+    ski.obstacleGenY += SKI_OBSTACLE_BAND;
+  }
+
+  // Collision detection
+  const collisionRange = CANVAS_HEIGHT * 1.5;
+  for (const player of Object.values(game.players)) {
+    if (!player.alive || player.wipeoutTimer > 0) continue;
+
+    for (const obs of ski.obstacles) {
+      // Only check nearby obstacles
+      if (Math.abs(obs.y - player.y) > collisionRange) continue;
+
+      // AABB overlap (player hitbox ~20x20 centered)
+      const pw = 20, ph = 20;
+      const px = player.x - pw / 2, py = player.y - ph / 2;
+      const ox = obs.x - obs.w / 2, oy = obs.y - obs.h / 2;
+
+      if (px < ox + obs.w && px + pw > ox && py < oy + obs.h && py + ph > oy) {
+        if (obs.type === 'jump') {
+          // Jump ramp: boost speed
+          player.vy += 5;
+          if (player.vy > SKI_MAX_SPEED) player.vy = SKI_MAX_SPEED;
+        } else {
+          // Tree or rock: wipeout
+          player.wipeoutTimer = SKI_WIPEOUT_TICKS;
+          player.vx = 0;
+          player.vy = 1;
+        }
+        // Remove obstacle after collision to prevent repeated hits
+        obs.hit = true;
+      }
+    }
+  }
+
+  // Clean up hit obstacles
+  ski.obstacles = ski.obstacles.filter(o => !o.hit);
+
+  // Prune obstacles far behind camera
+  ski.obstacles = ski.obstacles.filter(o => o.y > ski.cameraY - 200);
+
+  // Elimination: players who fall behind camera
+  for (const player of Object.values(game.players)) {
+    if (!player.alive) continue;
+    if (player.y < ski.cameraY - SKI_ELIMINATION_MARGIN) {
+      player.alive = false;
+      console.log(`[SKI] ${player.name} eliminated (fell behind)`);
+    }
+  }
+
+  // Yeti logic
+  const maxDistance = Math.max(...Object.values(game.players).filter(p => p.alive).map(p => p.distance));
+  if (maxDistance > SKI_YETI_SPAWN && !ski.yeti) {
+    ski.yeti = { x: SKI_COURSE_WIDTH / 2, y: ski.cameraY - 100 };
+    console.log(`[SKI] Yeti spawned!`);
+  }
+
+  if (ski.yeti) {
+    const aliveNow = Object.values(game.players).filter(p => p.alive);
+    if (aliveNow.length > 0) {
+      // Find nearest alive player
+      let nearest = aliveNow[0];
+      let nearestDist = Infinity;
+      for (const p of aliveNow) {
+        const d = Math.sqrt((p.x - ski.yeti.x) ** 2 + (p.y - ski.yeti.y) ** 2);
+        if (d < nearestDist) { nearest = p; nearestDist = d; }
+      }
+
+      // Move toward nearest player
+      const yetiSpeed = 8;
+      const dx = nearest.x - ski.yeti.x;
+      const dy = nearest.y - ski.yeti.y;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist > 0) {
+        ski.yeti.x += (dx / dist) * yetiSpeed;
+        ski.yeti.y += (dy / dist) * yetiSpeed;
+      }
+
+      // Check if yeti catches a player
+      for (const p of aliveNow) {
+        const d = Math.sqrt((p.x - ski.yeti.x) ** 2 + (p.y - ski.yeti.y) ** 2);
+        if (d < 40) {
+          p.alive = false;
+          console.log(`[SKI] ${p.name} caught by the yeti!`);
+        }
+      }
+    }
+  }
+
+  // Win condition
+  const allPlayers = Object.values(game.players);
+  const stillAlive = allPlayers.filter(p => p.alive);
+  const totalPlayers = allPlayers.length;
+  if (stillAlive.length === 0 || (totalPlayers > 1 && stillAlive.length <= 1) || maxDistance > SKI_DISTANCE_LIMIT) {
+    endSkiGame(room);
+    return;
+  }
+
+  // Broadcast state
+  const visibleObstacles = ski.obstacles.filter(o =>
+    o.y > ski.cameraY - 100 && o.y < ski.cameraY + CANVAS_HEIGHT + 200
+  );
+
+  const playerStates = {};
+  for (const [id, player] of Object.entries(game.players)) {
+    playerStates[id] = {
+      id: player.id,
+      x: player.x,
+      y: player.y,
+      vx: player.vx,
+      vy: player.vy,
+      alive: player.alive,
+      distance: player.distance,
+      wipeoutTimer: player.wipeoutTimer,
+      name: player.name,
+      color: player.color,
+      spriteUrl: player.spriteUrl,
+    };
+  }
+
+  broadcastToRoom(roomId, {
+    type: 'game:ski-state',
+    players: playerStates,
+    obstacles: visibleObstacles.map(o => ({ type: o.type, x: o.x, y: o.y })),
+    yeti: ski.yeti ? { x: ski.yeti.x, y: ski.yeti.y } : null,
+    cameraY: ski.cameraY,
+  });
+}
+
+function endSkiGame(room) {
+  room.game.phase = 'game_over';
+
+  const standings = Object.values(room.game.players)
+    .map(p => ({ id: p.id, name: p.name, color: p.color, distance: p.distance }))
+    .sort((a, b) => b.distance - a.distance); // higher distance = better
+
+  broadcastToRoom(room.id, {
+    type: 'game:ski-over',
+    standings,
+  });
+
+  if (room.gameInterval) {
+    clearInterval(room.gameInterval);
+    room.gameInterval = null;
+  }
+
+  console.log(`[SKI] Game over in room ${room.id}`);
+}
+
 // ─── WebSocket Handler ───
 
 wss.on('connection', (ws, req) => {
@@ -838,9 +1112,12 @@ wss.on('connection', (ws, req) => {
           break;
         }
 
+        const gameMode = message.mode || 'ski';
+
         // Initialize game
         room.game = {
           phase: 'lobby',
+          gameMode,
           holeNumber: 1,
           players: {},
           level: null,
@@ -854,7 +1131,6 @@ wss.on('connection', (ws, req) => {
         room.participants.forEach((pws, pid) => {
           if (pws.role !== 'host') {
             const player = createPlayer(pid, pws.username, colorIdx++);
-            // Copy sprite URL from room-level storage (generated before game start)
             if (room.spriteUrls && room.spriteUrls[pid]) {
               player.spriteUrl = room.spriteUrls[pid];
             }
@@ -868,13 +1144,17 @@ wss.on('connection', (ws, req) => {
           break;
         }
 
-        // Start first hole
-        startHole(room);
-
-        // Start game loop
-        room.gameInterval = setInterval(() => gameTick(room.id), TICK_INTERVAL);
-
-        console.log(`Game started in room ${room.id} with ${Object.keys(room.game.players).length} players`);
+        if (gameMode === 'ski') {
+          // Start ski mode
+          startSki(room);
+          room.gameInterval = setInterval(() => skiTick(room.id), TICK_INTERVAL);
+          console.log(`Ski game started in room ${room.id} with ${Object.keys(room.game.players).length} players`);
+        } else {
+          // Start golf mode
+          startHole(room);
+          room.gameInterval = setInterval(() => gameTick(room.id), TICK_INTERVAL);
+          console.log(`Golf game started in room ${room.id} with ${Object.keys(room.game.players).length} players`);
+        }
         break;
       }
 
@@ -923,6 +1203,21 @@ wss.on('connection', (ws, req) => {
         }
 
         console.log(`[SHOT] ${player.name}: power=${clampedPower.toFixed(1)}, dx=${dx.toFixed(2)}, dy=${dy.toFixed(2)}`);
+        break;
+      }
+
+      // ── Ski player steering input ──
+      case 'game:ski-input': {
+        if (!room.game || room.game.gameMode !== 'ski' || room.game.phase !== 'playing') break;
+        const skiPlayer = room.game.players[user.id];
+        if (!skiPlayer || !skiPlayer.alive || skiPlayer.wipeoutTimer > 0) break;
+
+        const { dx: sdx, dy: sdy } = message;
+        skiPlayer.vx += (sdx || 0) * SKI_IMPULSE_SCALE;
+        skiPlayer.vy += (sdy || 0) * SKI_IMPULSE_SCALE;
+        // Cap speed
+        if (skiPlayer.vy > SKI_MAX_SPEED) skiPlayer.vy = SKI_MAX_SPEED;
+        if (skiPlayer.vy < 0) skiPlayer.vy = 0;
         break;
       }
 

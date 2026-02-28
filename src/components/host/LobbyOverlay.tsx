@@ -25,7 +25,7 @@ export default function LobbyOverlay({ roomId, players, onStart }: Props) {
           value: url,
           size: 200,
           backgroundAlpha: 0,
-          foreground: '#f59e0b',
+          foreground: '#22d3ee',
           level: 'L',
         });
       }
@@ -36,15 +36,15 @@ export default function LobbyOverlay({ roomId, players, onStart }: Props) {
 
   return (
     <div className="absolute inset-0 bg-black/80 flex flex-col items-center justify-center gap-6 p-8">
-      <h1 className="text-5xl font-bold text-amber-400">X Unofficial DF Ski Trip 2026</h1>
-      <p className="text-xl text-amber-200/70">Scan to join from your phone</p>
+      <h1 className="text-5xl font-bold text-cyan-400">X Unofficial DF Ski Trip 2026</h1>
+      <p className="text-xl text-cyan-200/70">Scan to join from your phone</p>
 
       {roomId && (
         <div className="flex flex-col items-center gap-4">
           <canvas ref={qrRef} className="rounded-xl" />
           <div className="bg-white/10 rounded-xl px-8 py-4">
             <p className="text-white/50 text-sm text-center">Room Code</p>
-            <p className="text-4xl font-bold tracking-[0.3em] text-amber-400">{roomId}</p>
+            <p className="text-4xl font-bold tracking-[0.3em] text-cyan-400">{roomId}</p>
           </div>
           <p className="text-white/40 text-xs">{joinUrl}</p>
         </div>
@@ -67,9 +67,9 @@ export default function LobbyOverlay({ roomId, players, onStart }: Props) {
       <button
         onClick={onStart}
         disabled={playerCount === 0}
-        className="bg-green-500 hover:bg-green-400 disabled:bg-gray-600 disabled:cursor-not-allowed text-black font-bold py-4 px-12 rounded-xl text-xl transition-colors"
+        className="bg-cyan-500 hover:bg-cyan-400 disabled:bg-gray-600 disabled:cursor-not-allowed text-black font-bold py-4 px-12 rounded-xl text-xl transition-colors"
       >
-        Start Game
+        Start Ski Race
       </button>
     </div>
   );

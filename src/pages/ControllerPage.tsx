@@ -9,17 +9,14 @@ interface Props {
 
 export default function ControllerPage({ roomCode }: Props) {
   const { send, connect, addHandler } = useWebSocket();
-  const [status, setStatus] = useState<'connecting' | 'waiting' | 'playing' | 'sunk' | 'game_over'>('connecting');
+  const [status, setStatus] = useState<'connecting' | 'waiting' | 'playing' | 'eliminated' | 'game_over'>('connecting');
   const [playerId, setPlayerId] = useState<string | null>(null);
   const playerIdRef = useRef<string | null>(null);
   const [playerName, setPlayerName] = useState('');
-  const [sunk, setSunk] = useState(false);
-  const [atRest, setAtRest] = useState(true);
-  const [shotCount, setShotCount] = useState(0);
-  const [holeNumber, setHoleNumber] = useState(1);
-  const [countdown, setCountdown] = useState(0);
-  const [phase, setPhase] = useState('lobby');
   const [spriteGenerating, setSpriteGenerating] = useState(false);
+  const [skiDistance, setSkiDistance] = useState(0);
+  const [skiAlive, setSkiAlive] = useState(true);
+  const [skiWipeout, setSkiWipeout] = useState(0);
   const connectedRef = useRef(false);
 
   // Connect on mount
@@ -60,57 +57,50 @@ export default function ControllerPage({ roomCode }: Props) {
   // Message handlers
   useEffect(() => {
     const removers = [
-      addHandler('joined', (msg) => {
+      addHandler('joined', () => {
         setStatus('waiting');
       }),
-      addHandler('game:level', (msg) => {
+      addHandler('game:ski-start', () => {
         setStatus('playing');
-        setSunk(false);
-        setAtRest(true);
-        setShotCount(0);
-        setHoleNumber(msg.holeNumber as number);
-        setPhase('playing');
+        setSkiAlive(true);
+        setSkiDistance(0);
+        setSkiWipeout(0);
       }),
-      addHandler('game:state', (msg) => {
-        const players = msg.players as Record<string, { sunk: boolean; atRest: boolean; shotCount: number }>;
-        setPhase(msg.phase as string);
-        setCountdown(msg.countdown as number);
-
+      addHandler('game:ski-state', (msg) => {
+        const players = msg.players as Record<string, { alive: boolean; distance: number; wipeoutTimer: number }>;
         const pid = playerIdRef.current;
         if (pid && players[pid]) {
           const me = players[pid];
-          setSunk(me.sunk);
-          setAtRest(me.atRest);
-          setShotCount(me.shotCount);
-          if (me.sunk) setStatus('sunk');
+          setSkiAlive(me.alive);
+          setSkiDistance(me.distance);
+          setSkiWipeout(me.wipeoutTimer);
+          if (!me.alive) setStatus('eliminated');
         }
       }),
-      addHandler('game:over', () => {
+      addHandler('game:ski-over', () => {
         setStatus('game_over');
-        setPhase('game_over');
       }),
       addHandler('game:lobby', () => {
         setStatus('waiting');
-        setPhase('lobby');
-        setSunk(false);
-        setShotCount(0);
+        setSkiAlive(true);
+        setSkiDistance(0);
       }),
     ];
     return () => removers.forEach(r => r());
   }, [addHandler]);
 
-  const handleShot = useCallback((dx: number, dy: number, power: number) => {
-    send({ type: 'game:input', dx, dy, power });
+  const handleShot = useCallback((dx: number, dy: number, _power: number) => {
+    send({ type: 'game:ski-input', dx, dy });
   }, [send]);
 
-  const canShoot = status === 'playing' && !sunk && atRest && (phase === 'playing' || phase === 'countdown');
+  const canShoot = status === 'playing' && skiAlive && skiWipeout === 0;
 
   const joinUrl = `${window.location.origin}/#/join/${roomCode}`;
 
   const handleInvite = async () => {
     if (navigator.share) {
       try {
-        await navigator.share({ title: 'X Unofficial DF Ski Trip 2026', text: `Join my game!`, url: joinUrl });
+        await navigator.share({ title: 'X Unofficial DF Ski Trip 2026', text: `Join my ski race!`, url: joinUrl });
       } catch {}
     } else {
       await navigator.clipboard.writeText(joinUrl);
@@ -123,10 +113,10 @@ export default function ControllerPage({ roomCode }: Props) {
       {/* Header */}
       <div className="flex items-center justify-between w-full">
         <div className="text-left flex-1">
-          <p className="text-amber-400 font-bold text-lg">{playerName}</p>
+          <p className="text-cyan-400 font-bold text-lg">{playerName}</p>
           <p className="text-white/50 text-sm">Room: {roomCode}</p>
           {spriteGenerating && (
-            <p className="text-purple-400 text-xs mt-1 animate-pulse">Generating your character...</p>
+            <p className="text-purple-400 text-xs mt-1 animate-pulse">Generating your skier...</p>
           )}
         </div>
         <button
@@ -148,21 +138,21 @@ export default function ControllerPage({ roomCode }: Props) {
         {status === 'waiting' && (
           <p className="text-white/70 text-xl">Waiting for host to start...</p>
         )}
-        {(status === 'playing' || status === 'sunk') && (
+        {(status === 'playing' || status === 'eliminated') && (
           <>
-            <p className="text-amber-400 text-2xl font-bold">Hole {holeNumber}</p>
-            <p className="text-white text-4xl font-bold">{shotCount}</p>
-            <p className="text-white/50 text-sm">strokes</p>
-            {phase === 'countdown' && countdown > 0 && (
-              <p className="text-red-400 text-lg font-bold mt-2">{countdown}s remaining</p>
+            <p className="text-cyan-400 text-2xl font-bold">Ski Race</p>
+            <p className="text-white text-4xl font-bold">{Math.floor(skiDistance)}m</p>
+            <p className="text-white/50 text-sm">distance</p>
+            {skiWipeout > 0 && (
+              <p className="text-red-400 text-lg font-bold mt-2 animate-pulse">WIPEOUT!</p>
             )}
           </>
         )}
-        {status === 'sunk' && (
-          <p className="text-green-400 text-xl font-bold mt-2">In the hole!</p>
+        {status === 'eliminated' && (
+          <p className="text-red-400 text-xl font-bold mt-2">ELIMINATED</p>
         )}
         {status === 'game_over' && (
-          <p className="text-amber-400 text-2xl font-bold">Game Over!</p>
+          <p className="text-cyan-400 text-2xl font-bold">Race Over!</p>
         )}
       </div>
 
@@ -172,11 +162,11 @@ export default function ControllerPage({ roomCode }: Props) {
           <SlingshotInput onShot={handleShot} />
         ) : (
           <div className="flex items-center justify-center h-full">
-            {status === 'playing' && !atRest && (
-              <p className="text-white/30 text-lg">Ball in motion...</p>
+            {status === 'playing' && skiWipeout > 0 && (
+              <p className="text-white/30 text-lg">Recovering...</p>
             )}
-            {status === 'sunk' && (
-              <p className="text-white/30 text-lg">Wait for others...</p>
+            {status === 'eliminated' && (
+              <p className="text-white/30 text-lg">Spectating...</p>
             )}
           </div>
         )}

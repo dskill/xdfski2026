@@ -33,12 +33,12 @@ export default function App() {
     default:
       return (
         <div className="flex flex-col items-center justify-center h-full gap-8 p-8">
-          <h1 className="text-5xl font-bold text-amber-400">X Unofficial DF Ski Trip 2026</h1>
-          <p className="text-lg text-amber-200/50 italic">inspired by desert golf</p>
+          <h1 className="text-5xl font-bold text-cyan-400">X Unofficial DF Ski Trip 2026</h1>
+          <p className="text-lg text-cyan-200/50 italic">SkiFree-style multiplayer downhill</p>
           <div className="flex flex-col gap-4 w-64">
             <a
               href="#/host"
-              className="bg-amber-500 hover:bg-amber-400 text-black font-bold py-4 px-8 rounded-xl text-center text-lg transition-colors"
+              className="bg-cyan-500 hover:bg-cyan-400 text-black font-bold py-4 px-8 rounded-xl text-center text-lg transition-colors"
             >
               Host Game (TV)
             </a>

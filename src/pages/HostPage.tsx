@@ -1,13 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useWebSocket } from '../network/useWebSocket';
-import GameCanvas from '../components/host/GameCanvas';
+import SkiCanvas from '../components/host/SkiCanvas';
 import LobbyOverlay from '../components/host/LobbyOverlay';
 import ScoreboardOverlay from '../components/host/ScoreboardOverlay';
-import CountdownOverlay from '../components/host/CountdownOverlay';
-import ResultsOverlay from '../components/host/ResultsOverlay';
 import JoinQRBadge from '../components/host/JoinQRBadge';
-import { startMusic, playChaosBlast, playSunkSound } from '../audio/music';
-import type { PlayerState } from '../core/types';
+import { startMusic } from '../audio/music';
+import type { SkiState } from '../rendering/skiRenderer';
 
 interface PlayerInfo {
   id: string;
@@ -15,29 +13,13 @@ interface PlayerInfo {
   role: string;
 }
 
-interface LevelData {
-  terrain: number[];
-  terrainStep: number;
-  teeX: number;
-  teeY: number;
-  holeX: number;
-  holeY: number;
-  width: number;
-}
-
 export default function HostPage() {
   const { send, connect, addHandler } = useWebSocket();
   const [roomId, setRoomId] = useState<string | null>(null);
   const [players, setPlayers] = useState<PlayerInfo[]>([]);
   const [gamePhase, setGamePhase] = useState('lobby');
-  const [playerStates, setPlayerStates] = useState<Record<string, PlayerState>>({});
-  const [level, setLevel] = useState<LevelData | null>(null);
-  const [holeNumber, setHoleNumber] = useState(1);
-  const [countdown, setCountdown] = useState(0);
-  const [results, setResults] = useState<Record<string, { name: string; strokes: number; total: number }> | null>(null);
+  const [skiState, setSkiState] = useState<SkiState | null>(null);
   const [gameOverStandings, setGameOverStandings] = useState<{ id: string; name: string; color: string; total: number; scores: number[] }[] | null>(null);
-  const [sunkMessage, setSunkMessage] = useState<string | null>(null);
-  const [chaosMessage, setChaosMessage] = useState<string | null>(null);
   const connectedRef = useRef(false);
 
   // Create room and connect
@@ -73,65 +55,31 @@ export default function HostPage() {
       addHandler('player:left', (msg) => {
         setPlayers(prev => prev.filter(p => p.id !== msg.playerId));
       }),
-      addHandler('game:level', (msg) => {
-        setLevel(msg.level as LevelData);
-        setHoleNumber(msg.holeNumber as number);
+      addHandler('game:ski-start', () => {
         setGamePhase('playing');
-        setResults(null);
-        setSunkMessage(null);
+        setSkiState(null);
         startMusic();
       }),
-      addHandler('game:state', (msg) => {
-        setPlayerStates(msg.players as Record<string, PlayerState>);
-        setGamePhase(msg.phase as string);
-        setCountdown(msg.countdown as number);
-        setHoleNumber(msg.holeNumber as number);
+      addHandler('game:ski-state', (msg) => {
+        setSkiState(msg as unknown as SkiState);
       }),
-      addHandler('game:sunk', (msg) => {
-        setSunkMessage(`${msg.playerName} sunk it in ${msg.strokes}!`);
-        playSunkSound();
-        setTimeout(() => setSunkMessage(null), 3000);
-      }),
-      addHandler('game:chaos', (msg) => {
-        setChaosMessage(`${msg.blasterName} blasted ${msg.victimName}!`);
-        playChaosBlast();
-        setTimeout(() => setChaosMessage(null), 2000);
-      }),
-      addHandler('game:results', (msg) => {
-        setResults(msg.scores as Record<string, { name: string; strokes: number; total: number }>);
-        setGamePhase('results');
-      }),
-      addHandler('game:over', (msg) => {
-        setGameOverStandings(msg.standings as typeof gameOverStandings);
+      addHandler('game:ski-over', (msg) => {
+        const standings = (msg.standings as { id: string; name: string; color: string; distance: number }[])
+          .map(s => ({ ...s, total: s.distance, scores: [s.distance] }));
+        setGameOverStandings(standings);
         setGamePhase('game_over');
       }),
       addHandler('game:lobby', () => {
         setGamePhase('lobby');
-        setLevel(null);
-        setPlayerStates({});
         setGameOverStandings(null);
-        setResults(null);
-      }),
-      addHandler('player:sprite', (msg) => {
-        const pid = msg.playerId as string;
-        const url = msg.spriteUrl as string;
-        // Store in playerStates if player exists, otherwise store in a pending map
-        // The 30Hz game:state broadcast will include spriteUrl from server anyway,
-        // but update immediately for responsiveness
-        setPlayerStates(prev => {
-          const updated = { ...prev };
-          if (updated[pid]) {
-            updated[pid] = { ...updated[pid], spriteUrl: url };
-          }
-          return updated;
-        });
+        setSkiState(null);
       }),
     ];
     return () => removers.forEach(r => r());
   }, [addHandler]);
 
   const handleStart = useCallback(() => {
-    send({ type: 'game:start' });
+    send({ type: 'game:start', mode: 'ski' });
   }, [send]);
 
   const handleRestart = useCallback(() => {
@@ -140,16 +88,8 @@ export default function HostPage() {
 
   return (
     <div className="w-full h-full relative overflow-hidden bg-black">
-      {/* Game canvas — always rendered */}
-      <GameCanvas
-        players={playerStates}
-        level={level}
-        holeNumber={holeNumber}
-        phase={gamePhase}
-        countdown={countdown}
-      />
+      <SkiCanvas skiState={skiState} phase={gamePhase} />
 
-      {/* Overlays */}
       {gamePhase === 'lobby' && (
         <LobbyOverlay
           roomId={roomId}
@@ -158,35 +98,12 @@ export default function HostPage() {
         />
       )}
 
-      {gamePhase === 'countdown' && (
-        <CountdownOverlay countdown={countdown} />
-      )}
-
-      {gamePhase === 'results' && results && (
-        <ResultsOverlay results={results} holeNumber={holeNumber} />
-      )}
-
       {gamePhase === 'game_over' && gameOverStandings && (
         <ScoreboardOverlay standings={gameOverStandings} onRestart={handleRestart} />
       )}
 
-      {/* Persistent join QR — always visible outside lobby (lobby has its own big QR) */}
       {gamePhase !== 'lobby' && roomId && (
         <JoinQRBadge roomId={roomId} />
-      )}
-
-      {/* Sunk notification */}
-      {sunkMessage && (
-        <div className="absolute top-1/3 left-1/2 -translate-x-1/2 bg-amber-500/90 text-black font-bold text-3xl px-8 py-4 rounded-2xl animate-bounce">
-          {sunkMessage}
-        </div>
-      )}
-
-      {/* Chaos notification */}
-      {chaosMessage && (
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 bg-red-600/90 text-white font-bold text-2xl px-8 py-4 rounded-2xl animate-bounce">
-          {chaosMessage}
-        </div>
       )}
     </div>
   );
