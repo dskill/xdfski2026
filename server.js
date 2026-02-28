@@ -42,10 +42,10 @@ const BALL_RADIUS = 8;
 const HOLE_RADIUS = 16;
 
 // ─── Ski Mode Constants ───
-const SKI_CAMERA_SPEED = 6;          // constant downhill camera scroll per tick
-const SKI_MAX_LATERAL_SPEED = 10;    // max left/right speed from full analog tilt
-const SKI_SPEED_VARIANCE = 3;        // how much faster/slower than camera player can go
-const SKI_LERP = 0.20;              // smoothing factor — snappier response
+const SKI_CAMERA_SPEED = 8;          // constant downhill camera scroll per tick
+const SKI_MAX_LATERAL_SPEED = 14;    // max left/right speed from full analog tilt
+const SKI_SPEED_VARIANCE = 4;        // how much faster/slower than camera player can go
+const SKI_LERP = 0.35;              // smoothing factor — very snappy response
 const SKI_WIPEOUT_TICKS = 45;
 const SKI_COURSE_WIDTH = 1920;
 const SKI_OBSTACLE_BAND = 400;
@@ -124,7 +124,10 @@ Output ONLY the sprite sheet image, no text.`;
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { responseModalities: ['IMAGE'] },
+          generationConfig: {
+            responseModalities: ['IMAGE'],
+            imageConfig: { imageSize: '512px' },
+          },
         }),
       }
     );
@@ -496,6 +499,7 @@ Output ONLY the sprite sheet image, no text.`;
               }],
               generationConfig: {
                 responseModalities: ['IMAGE'],
+                imageConfig: { imageSize: '512px' },
               },
             }),
           }
@@ -845,7 +849,7 @@ function generateObstacleBand(ski, y) {
     } else if (roll < 0.50) {
       type = 'rock'; w = 25; h = 25;
     } else {
-      type = 'jump'; w = 70; h = 70; // jumps are common and large like trees
+      type = 'jump'; w = 140; h = 140; // jumps have large hitbox for easy triggering
     }
     ski.obstacles.push({
       type,
@@ -910,11 +914,6 @@ function skiTick(roomId) {
     }
 
     player.distance = Math.floor(player.y);
-
-    // Accumulate score: 1 point per tick while alive and not wiped out
-    if (player.wipeoutTimer === 0) {
-      player.score += 1;
-    }
   }
 
   // Generate obstacles ahead of camera
@@ -960,8 +959,8 @@ function skiTick(roomId) {
   // Prune obstacles far behind camera
   ski.obstacles = ski.obstacles.filter(o => o.y > ski.cameraY - 200);
 
-  // Yeti logic — spawns 15s before end, knocks over closest player then flees
-  if (timeRemaining <= SKI_YETI_LEAD_TIME && !ski.yeti) {
+  // Yeti logic — spawns once, 15s before end, knocks over closest player then flees
+  if (timeRemaining <= SKI_YETI_LEAD_TIME && !ski.yeti && ski.yetiState !== 'done') {
     ski.yeti = { x: SKI_COURSE_WIDTH / 2, y: ski.cameraY + SKI_YETI_SPAWN_OFFSET };
     ski.yetiState = 'chasing';
     ski.yetiTarget = null;
@@ -1006,9 +1005,9 @@ function skiTick(roomId) {
       // Run off screen to the top
       ski.yeti.y -= SKI_YETI_SPEED * 1.5;
       if (ski.yeti.y < ski.cameraY - 200) {
-        // Gone — reset so it can come back and target someone else
+        // Gone for good
         ski.yeti = null;
-        ski.yetiState = 'idle';
+        ski.yetiState = 'done';
       }
     }
 
@@ -1017,12 +1016,6 @@ function skiTick(roomId) {
       if (ski.yeti.y < ski.cameraY) ski.yeti.y = ski.cameraY;
       if (ski.yeti.y > ski.cameraY + CANVAS_HEIGHT) ski.yeti.y = ski.cameraY + CANVAS_HEIGHT;
     }
-  }
-
-  // Respawn yeti if it fled and game still has time (allow multiple attacks)
-  if (!ski.yeti && timeRemaining > 0 && timeRemaining <= SKI_YETI_LEAD_TIME && ski.yetiState === 'idle') {
-    ski.yeti = { x: Math.random() * SKI_COURSE_WIDTH, y: ski.cameraY + SKI_YETI_SPAWN_OFFSET };
-    ski.yetiState = 'chasing';
   }
 
   // Game over: time's up

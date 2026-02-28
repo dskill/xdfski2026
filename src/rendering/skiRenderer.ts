@@ -108,11 +108,13 @@ export function renderSkiFrame(
     const screenY = player.y - cameraY;
     if (screenY < -100 || screenY > h + 100) continue;
 
-    // Wipeout tumble effect
+    // Wipeout tumble — spin around sprite center
     if (player.wipeoutTimer > 0) {
+      const spriteCenter = -8; // approx vertical center of sprite
       ctx.save();
-      ctx.translate(screenX, screenY);
-      ctx.rotate((player.wipeoutTimer * 0.3));
+      ctx.translate(screenX, screenY + spriteCenter);
+      ctx.rotate(player.wipeoutTimer * 0.3);
+      ctx.translate(0, -spriteCenter);
       drawSkier(ctx, 0, 0, player);
       ctx.restore();
     } else if (player.trickTimer > 0) {
