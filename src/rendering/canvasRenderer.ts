@@ -5,7 +5,6 @@ import { drawSprite, getSpriteFrame } from './spriteRenderer';
 
 // Standing position tracking: sprite stays where player shot from, warps when ball rests
 const standingPositions = new Map<string, { x: number; y: number }>();
-const previousAtRest = new Map<string, boolean>();
 let lastHoleNumber = -1;
 
 // Reconstruct full terrain from downsampled data
@@ -128,7 +127,6 @@ export function renderFrame(
   // Reset standing positions on new hole
   if (holeNumber !== lastHoleNumber) {
     standingPositions.clear();
-    previousAtRest.clear();
     lastHoleNumber = holeNumber;
   }
 
@@ -137,7 +135,6 @@ export function renderFrame(
   for (const id of standingPositions.keys()) {
     if (!activeIds.has(id)) {
       standingPositions.delete(id);
-      previousAtRest.delete(id);
     }
   }
 
@@ -148,18 +145,14 @@ export function renderFrame(
     const by = player.ball.y;
     const pid = player.id;
 
-    // Initialize standing position if first seen
-    if (!standingPositions.has(pid)) {
+    // Standing position tracks where the sprite should be drawn:
+    // - While at rest: sprite is at ball position
+    // - While ball is in motion: sprite stays where the shot was taken from
+    if (player.atRest) {
       standingPositions.set(pid, { x: bx, y: by });
-      previousAtRest.set(pid, player.atRest);
-    }
-
-    // When atRest transitions false→true, warp standing position to ball
-    const wasAtRest = previousAtRest.get(pid) ?? true;
-    if (player.atRest && !wasAtRest) {
+    } else if (!standingPositions.has(pid)) {
       standingPositions.set(pid, { x: bx, y: by });
     }
-    previousAtRest.set(pid, player.atRest);
 
     const sp = standingPositions.get(pid)!;
     const spriteX = sp.x;

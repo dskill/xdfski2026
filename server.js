@@ -33,8 +33,8 @@ const TOTAL_HOLES = 9;
 const COUNTDOWN_SECONDS = 10;
 const RESULTS_SECONDS = 3;
 const MAX_HOLE_SECONDS = 60;
-const MAX_POWER = 20;
-const GRAVITY = 0.4;
+const MAX_POWER = 60;
+const GRAVITY = 1.2;
 const BOUNCE_DAMPING = 0.45;
 const FRICTION = 0.98;
 const REST_THRESHOLD = 0.5;
@@ -126,7 +126,8 @@ function getTerrainNormal(heights, x) {
   const dy = heights[x1] - heights[x0];
   const dx = x1 - x0;
   const len = Math.sqrt(dx * dx + dy * dy);
-  return { nx: -dy / len, ny: -dx / len };
+  // Outward normal (pointing away from ground toward ball/air)
+  return { nx: dy / len, ny: -dx / len };
 }
 
 // ─── Physics ───
@@ -161,16 +162,24 @@ function stepBall(ball, heights, holeX, holeY, levelWidth) {
     const { nx, ny } = getTerrainNormal(heights, x);
     y = terrainY - BALL_RADIUS;
     const dot = vx * nx + vy * ny;
-    if (dot > 0) {
-      vx -= 2 * dot * nx;
-      vy -= 2 * dot * ny;
-      vx *= BOUNCE_DAMPING;
-      vy *= BOUNCE_DAMPING;
+    if (dot < 0) {
+      // Ball is moving into the surface
+      const impactSpeed = -dot;
+      if (impactSpeed > 2) {
+        // Significant impact: bounce with damping
+        vx -= 2 * dot * nx;
+        vy -= 2 * dot * ny;
+        vx *= BOUNCE_DAMPING;
+        vy *= BOUNCE_DAMPING;
+      } else {
+        // Rolling contact: remove normal component, keep tangential
+        vx -= dot * nx;
+        vy -= dot * ny;
+      }
     }
     vx *= FRICTION;
 
-    // Rest detection: on the ground with low horizontal speed
-    // vy doesn't matter here because gravity constantly adds to it
+    // Rest detection: on the ground with low speed
     if (Math.abs(vx) < REST_THRESHOLD && Math.abs(vy) < REST_THRESHOLD * 3) {
       vx = 0;
       vy = 0;
@@ -180,12 +189,15 @@ function stepBall(ball, heights, holeX, holeY, levelWidth) {
 
   // Kill tiny horizontal drift
   if (Math.abs(vx) < 0.05) vx = 0;
-  // Snap to ground if very close and barely moving
+  // Snap to ground if very close, barely moving, and terrain is flat
   if (Math.abs(vx) < 0.1 && y >= terrainY - BALL_RADIUS - 2) {
-    vx = 0;
-    vy = 0;
-    y = terrainY - BALL_RADIUS;
-    atRest = true;
+    const slope = Math.abs(getTerrainHeight(heights, x + 1) - getTerrainHeight(heights, x - 1)) / 2;
+    if (slope < 0.5) {
+      vx = 0;
+      vy = 0;
+      y = terrainY - BALL_RADIUS;
+      atRest = true;
+    }
   }
 
   // Hole gravity well: pull ball toward hole when nearby
@@ -953,7 +965,7 @@ process.on('SIGINT', shutdown);
 server.listen(PORT, () => {
   console.log(`
 ╔═══════════════════════════════════════════════════╗
-║  XDF SKI TRIP 2026                                ║
+║  X Unofficial DF Ski Trip 2026                                ║
 ╠═══════════════════════════════════════════════════╣
 ║  Server:    http://localhost:${PORT}                ║
 ║  WebSocket: ws://localhost:${PORT}                  ║
