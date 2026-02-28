@@ -4,6 +4,8 @@ import AnalogPadInput from '../components/controller/AnalogPadInput';
 import SnowballInput from '../components/controller/SnowballInput';
 import { generateSprite } from '../sprites/api';
 
+const RETRO = "'Press Start 2P', monospace";
+
 interface Props {
   roomCode: string;
 }
@@ -143,50 +145,56 @@ export default function ControllerPage({ roomCode }: Props) {
   };
 
   return (
-    <div className="flex flex-col items-center justify-between h-full p-4 safe-area-inset">
+    <div className="flex flex-col items-center justify-between h-full p-4 safe-area-inset" style={{ fontFamily: RETRO }}>
       {/* Header */}
       <div className="flex items-center justify-between w-full">
         <div className="text-left flex-1">
-          <p className="text-cyan-400 font-bold text-lg">{playerName}</p>
-          <p className="text-white/50 text-sm">Room: {roomCode}</p>
+          <p className="text-cyan-400" style={{ fontSize: '12px' }}>{playerName}</p>
+          <p className="text-white/50" style={{ fontSize: '8px', marginTop: '4px' }}>ROOM: {roomCode}</p>
           {spriteGenerating && (
-            <p className="text-purple-400 text-xs mt-1 animate-pulse">Generating your skier...</p>
+            <p className="text-purple-400 mt-1 animate-pulse" style={{ fontSize: '7px' }}>GENERATING SKIER...</p>
           )}
         </div>
         <button
           onClick={handleInvite}
-          className="bg-white/10 hover:bg-white/20 text-white font-semibold text-sm py-2 px-3 rounded-lg transition-colors flex items-center gap-1.5 shrink-0"
+          className="text-white py-2 px-3 transition-colors flex items-center gap-1.5 shrink-0"
+          style={{
+            fontSize: '8px',
+            border: '2px solid rgba(255,255,255,0.2)',
+            borderRadius: '4px',
+            background: 'rgba(255,255,255,0.05)',
+          }}
         >
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+          <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
           </svg>
-          Invite
+          INVITE
         </button>
       </div>
 
       {/* Status / Game Info */}
       <div className="text-center flex-1 flex flex-col items-center justify-center gap-2">
         {status === 'connecting' && (
-          <p className="text-white/70 text-xl animate-pulse">Connecting...</p>
+          <p className="text-white/70 animate-pulse" style={{ fontSize: '12px' }}>CONNECTING...</p>
         )}
         {status === 'waiting' && (
-          <p className="text-white/70 text-xl">Waiting for host to start...</p>
+          <p className="text-white/70" style={{ fontSize: '10px' }}>WAITING FOR HOST...</p>
         )}
         {(status === 'playing' || status === 'eliminated') && (
           <>
-            <p className="text-cyan-400 text-2xl font-bold">Ski Race</p>
-            <p className="text-white text-4xl font-bold">{Math.floor(skiDistance)}m</p>
-            <p className="text-white/50 text-sm">distance</p>
+            <p className="text-cyan-400" style={{ fontSize: '14px' }}>SKI RACE</p>
+            <p className="text-white" style={{ fontSize: '28px' }}>{Math.floor(skiDistance)}m</p>
+            <p className="text-white/50" style={{ fontSize: '8px' }}>DISTANCE</p>
             {skiWipeout > 0 && (
-              <p className="text-red-400 text-lg font-bold mt-2 animate-pulse">WIPEOUT!</p>
+              <p className="text-red-400 mt-2 animate-pulse" style={{ fontSize: '12px' }}>WIPEOUT!</p>
             )}
           </>
         )}
         {status === 'eliminated' && (
-          <p className="text-red-400 text-xl font-bold mt-2">ELIMINATED</p>
+          <p className="text-red-400 mt-2" style={{ fontSize: '14px' }}>ELIMINATED</p>
         )}
         {status === 'game_over' && (
-          <p className="text-cyan-400 text-2xl font-bold">Race Over!</p>
+          <p className="text-cyan-400" style={{ fontSize: '14px' }}>RACE OVER!</p>
         )}
       </div>
 
@@ -194,20 +202,20 @@ export default function ControllerPage({ roomCode }: Props) {
       <div className="w-full flex gap-2" style={{ height: '50vh' }}>
         {canShoot ? (
           <>
-            <div className="h-full rounded-2xl overflow-hidden" style={{ width: '60%' }}>
+            <div className="h-full overflow-hidden" style={{ width: '60%' }}>
               <AnalogPadInput onInput={handleAnalog} />
             </div>
-            <div className="h-full rounded-2xl overflow-hidden" style={{ width: '40%' }}>
+            <div className="h-full overflow-hidden" style={{ width: '40%' }}>
               <SnowballInput onThrow={handleSnowball} cooldownRemaining={snowballCooldown} />
             </div>
           </>
         ) : (
           <div className="flex items-center justify-center h-full w-full">
             {status === 'playing' && skiWipeout > 0 && (
-              <p className="text-white/30 text-lg">Recovering...</p>
+              <p className="text-white/30" style={{ fontSize: '10px' }}>RECOVERING...</p>
             )}
             {status === 'eliminated' && (
-              <p className="text-white/30 text-lg">Spectating...</p>
+              <p className="text-white/30" style={{ fontSize: '10px' }}>SPECTATING...</p>
             )}
           </div>
         )}

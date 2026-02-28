@@ -13,6 +13,8 @@ interface DragState {
   active: boolean;
 }
 
+const RETRO = "'Press Start 2P', monospace";
+
 export default function SnowballInput({ onThrow, cooldownRemaining }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
@@ -120,15 +122,19 @@ export default function SnowballInput({ onThrow, cooldownRemaining }: Props) {
   const powerPct = power * 100;
   const powerColor = powerPct < 40 ? '#4ECDC4' : powerPct < 70 ? '#FFEAA7' : '#FF6B6B';
   const onCooldown = cooldownRemaining > 0;
+  const cooldownPct = onCooldown ? Math.round((1 - cooldownRemaining / 2) * 100) : 100;
 
   return (
     <div
       ref={containerRef}
-      className="w-full h-full relative touch-none select-none rounded-2xl"
+      className="w-full h-full relative touch-none select-none"
       style={{
         background: onCooldown
-          ? 'radial-gradient(circle at center, rgba(100,100,100,0.15), transparent)'
-          : 'radial-gradient(circle at center, rgba(135,206,235,0.1), transparent)',
+          ? 'linear-gradient(180deg, rgba(60,60,60,0.2) 0%, rgba(40,40,40,0.3) 100%)'
+          : 'linear-gradient(180deg, rgba(100,180,220,0.1) 0%, rgba(60,120,180,0.15) 100%)',
+        border: `3px solid ${onCooldown ? 'rgba(255,255,255,0.08)' : 'rgba(135,206,235,0.25)'}`,
+        borderRadius: '4px',
+        imageRendering: 'pixelated',
       }}
       onTouchStart={onStart}
       onTouchMove={onMove}
@@ -138,31 +144,51 @@ export default function SnowballInput({ onThrow, cooldownRemaining }: Props) {
     >
       {/* Instructions / Cooldown */}
       {!drag && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+        <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none gap-2">
           {onCooldown ? (
             <>
-              <div className="relative w-16 h-16">
-                <svg className="w-16 h-16 -rotate-90" viewBox="0 0 36 36">
-                  <circle cx="18" cy="18" r="15.9" fill="none" stroke="rgba(255,255,255,0.1)" strokeWidth="3" />
-                  <circle
-                    cx="18" cy="18" r="15.9" fill="none"
-                    stroke="rgba(135,206,235,0.5)"
-                    strokeWidth="3"
-                    strokeDasharray={`${(1 - cooldownRemaining / 2) * 100} 100`}
-                    strokeLinecap="round"
-                  />
-                </svg>
+              {/* Retro cooldown bar */}
+              <div style={{
+                width: '60%',
+                height: '10px',
+                border: '2px solid rgba(255,255,255,0.2)',
+                borderRadius: '2px',
+                overflow: 'hidden',
+              }}>
+                <div style={{
+                  width: `${cooldownPct}%`,
+                  height: '100%',
+                  backgroundColor: 'rgba(135,206,235,0.5)',
+                  transition: 'width 50ms linear',
+                }} />
               </div>
-              <p className="text-white/30 text-sm mt-2">Reloading...</p>
+              <p style={{
+                fontFamily: RETRO,
+                fontSize: '7px',
+                color: 'rgba(255,255,255,0.3)',
+                letterSpacing: '1px',
+              }}>
+                RELOAD
+              </p>
             </>
           ) : (
             <>
-              <p className="text-white/30 text-base">Pull & release</p>
-              <p className="text-white/20 text-xs">to throw snowball</p>
-              <svg className="w-10 h-10 text-white/20 mt-2" viewBox="0 0 40 40">
-                <circle cx="20" cy="20" r="8" fill="currentColor" opacity="0.4" />
-                <circle cx="20" cy="20" r="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="4,3" />
+              {/* Retro snowball icon */}
+              <svg className="w-10 h-10" viewBox="0 0 40 40">
+                <rect x="14" y="14" width="12" height="12" fill="rgba(255,255,255,0.25)" rx="1" shapeRendering="crispEdges" />
+                <rect x="16" y="12" width="8" height="2" fill="rgba(255,255,255,0.15)" shapeRendering="crispEdges" />
+                <rect x="16" y="26" width="8" height="2" fill="rgba(255,255,255,0.15)" shapeRendering="crispEdges" />
+                <rect x="12" y="16" width="2" height="8" fill="rgba(255,255,255,0.15)" shapeRendering="crispEdges" />
+                <rect x="26" y="16" width="2" height="8" fill="rgba(255,255,255,0.15)" shapeRendering="crispEdges" />
               </svg>
+              <p style={{
+                fontFamily: RETRO,
+                fontSize: '7px',
+                color: 'rgba(255,255,255,0.3)',
+                letterSpacing: '1px',
+              }}>
+                THROW
+              </p>
             </>
           )}
         </div>
@@ -171,15 +197,16 @@ export default function SnowballInput({ onThrow, cooldownRemaining }: Props) {
       {/* Drag visualization */}
       {drag?.active && (
         <svg className="absolute inset-0 w-full h-full pointer-events-none">
-          {/* Pull-back line */}
+          {/* Pull-back line — pixelated dashes */}
           <line
             x1={drag.startX}
             y1={drag.startY}
             x2={drag.currentX}
             y2={drag.currentY}
             stroke="rgba(255,255,255,0.25)"
-            strokeWidth="2"
-            strokeDasharray="5,3"
+            strokeWidth="3"
+            strokeDasharray="4,4"
+            shapeRendering="crispEdges"
           />
 
           {/* Aim arrow (opposite direction) */}
@@ -190,42 +217,75 @@ export default function SnowballInput({ onThrow, cooldownRemaining }: Props) {
               x2={arrowEndX}
               y2={arrowEndY}
               stroke={powerColor}
-              strokeWidth="3"
-              strokeLinecap="round"
+              strokeWidth="4"
+              shapeRendering="crispEdges"
             />
           )}
 
-          {/* Start / anchor point */}
-          <circle
-            cx={drag.startX}
-            cy={drag.startY}
-            r="6"
+          {/* Start / anchor — retro square */}
+          <rect
+            x={drag.startX - 5}
+            y={drag.startY - 5}
+            width="10"
+            height="10"
             fill={powerColor}
             opacity="0.5"
+            shapeRendering="crispEdges"
           />
 
-          {/* Current touch point (the "ball") */}
-          <circle
-            cx={drag.currentX}
-            cy={drag.currentY}
-            r="14"
+          {/* Current touch point — the "snowball" */}
+          <rect
+            x={drag.currentX - 12}
+            y={drag.currentY - 12}
+            width="24"
+            height="24"
+            rx="2"
             fill="white"
             opacity="0.3"
             stroke="white"
             strokeWidth="2"
+            shapeRendering="crispEdges"
+          />
+          {/* Inner pixel */}
+          <rect
+            x={drag.currentX - 4}
+            y={drag.currentY - 4}
+            width="8"
+            height="8"
+            fill="white"
+            opacity="0.7"
+            shapeRendering="crispEdges"
           />
         </svg>
       )}
 
-      {/* Power bar */}
+      {/* Retro power bar */}
       {drag?.active && (
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 w-3/4">
-          <div className="bg-white/10 rounded-full h-3 overflow-hidden">
-            <div
-              className="h-full rounded-full transition-all duration-75"
-              style={{ width: `${powerPct}%`, backgroundColor: powerColor }}
-            />
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2" style={{ width: '75%' }}>
+          <div style={{
+            height: '8px',
+            border: '2px solid rgba(255,255,255,0.2)',
+            borderRadius: '2px',
+            overflow: 'hidden',
+          }}>
+            <div style={{
+              width: `${powerPct}%`,
+              height: '100%',
+              backgroundColor: powerColor,
+              transition: 'width 75ms linear',
+            }} />
           </div>
+          <p style={{
+            fontFamily: RETRO,
+            fontSize: '7px',
+            color: powerColor,
+            textAlign: 'center',
+            marginTop: '2px',
+            textShadow: '1px 1px 0 rgba(0,0,0,0.8)',
+            letterSpacing: '1px',
+          }}>
+            PWR {Math.round(powerPct)}%
+          </p>
         </div>
       )}
     </div>

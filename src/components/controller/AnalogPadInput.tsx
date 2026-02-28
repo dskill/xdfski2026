@@ -12,6 +12,8 @@ interface DragState {
   active: boolean;
 }
 
+const RETRO = "'Press Start 2P', monospace";
+
 export default function AnalogPadInput({ onInput }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
@@ -106,7 +108,7 @@ export default function AnalogPadInput({ onInput }: Props) {
     ? Math.min(120, Math.hypot(activeX - centerX, activeY - centerY))
     : 0;
   const ratio = drag ? Math.min(1, mag / 120) : 0;
-  const angle = drag && mag > 1 ? Math.atan2(activeY - centerY, activeX - centerX) : 0;
+  const angle = drag && mag > 1 ? Math.atan2(activeY! - centerY, activeX! - centerX) : 0;
   const thumbX = drag ? centerX + Math.cos(angle) * mag : 0;
   const thumbY = drag ? centerY + Math.sin(angle) * mag : 0;
   const powerColor = ratio < 0.4 ? '#4ECDC4' : ratio < 0.75 ? '#FFEAA7' : '#FF6B6B';
@@ -114,49 +116,95 @@ export default function AnalogPadInput({ onInput }: Props) {
   return (
     <div
       ref={containerRef}
-      className="w-full h-full relative touch-none select-none rounded-2xl bg-black/10"
+      className="w-full h-full relative touch-none select-none"
+      style={{
+        background: 'linear-gradient(180deg, rgba(0,0,0,0.15) 0%, rgba(0,0,0,0.25) 100%)',
+        border: '3px solid rgba(255,255,255,0.15)',
+        borderRadius: '4px',
+        imageRendering: 'pixelated',
+      }}
       onTouchStart={onStart}
       onTouchMove={onTouchMove}
       onTouchEnd={onEnd}
       onTouchCancel={onEnd}
       onMouseDown={onStart}
     >
+      {/* Retro D-pad guide */}
       <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-        <svg className="w-56 h-56 opacity-50" viewBox="0 0 100 100">
-          <circle cx="50" cy="50" r="48" fill="none" stroke="rgba(255,255,255,0.35)" strokeWidth="2" strokeDasharray="6,4" />
-          <line x1="50" y1="2" x2="50" y2="98" stroke="rgba(255,255,255,0.35)" strokeWidth="1" />
-          <line x1="2" y1="50" x2="98" y2="50" stroke="rgba(255,255,255,0.35)" strokeWidth="1" />
+        <svg className="w-48 h-48 opacity-40" viewBox="0 0 100 100">
+          {/* Pixelated crosshair */}
+          <rect x="42" y="8" width="16" height="84" fill="rgba(255,255,255,0.2)" rx="1" />
+          <rect x="8" y="42" width="84" height="16" fill="rgba(255,255,255,0.2)" rx="1" />
+          {/* Arrow indicators */}
+          <polygon points="50,12 44,22 56,22" fill="rgba(255,255,255,0.3)" />
+          <polygon points="50,88 44,78 56,78" fill="rgba(255,255,255,0.3)" />
+          <polygon points="12,50 22,44 22,56" fill="rgba(255,255,255,0.3)" />
+          <polygon points="88,50 78,44 78,56" fill="rgba(255,255,255,0.3)" />
         </svg>
       </div>
+
+      {/* Label */}
+      {!drag && (
+        <div className="absolute top-3 left-0 right-0 text-center pointer-events-none">
+          <p style={{ fontFamily: RETRO, fontSize: '8px', color: 'rgba(255,255,255,0.35)', letterSpacing: '1px' }}>
+            STEER
+          </p>
+        </div>
+      )}
 
       <svg className="absolute inset-0 w-full h-full pointer-events-none">
         {drag?.active && (
           <>
+            {/* Pixelated drag line */}
             <line
               x1={centerX}
               y1={centerY}
               x2={activeX}
               y2={activeY}
-              stroke="rgba(255,255,255,0.35)"
-              strokeWidth="2"
-              strokeDasharray="6,4"
+              stroke="rgba(255,255,255,0.3)"
+              strokeWidth="3"
+              strokeDasharray="4,4"
+              shapeRendering="crispEdges"
             />
-            <circle
-              cx={thumbX}
-              cy={thumbY}
-              r="14"
+            {/* Thumb — retro square */}
+            <rect
+              x={thumbX - 12}
+              y={thumbY - 12}
+              width="24"
+              height="24"
+              rx="2"
               fill={powerColor}
-              opacity="0.75"
+              opacity="0.8"
+              stroke="white"
+              strokeWidth="2"
+              shapeRendering="crispEdges"
+            />
+            {/* Inner pixel dot */}
+            <rect
+              x={thumbX - 4}
+              y={thumbY - 4}
+              width="8"
+              height="8"
+              fill="white"
+              opacity="0.9"
+              shapeRendering="crispEdges"
             />
           </>
         )}
       </svg>
 
+      {/* Retro power readout */}
       {drag?.active && (
-        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-2 text-xs text-white/70">
-          <span className="font-mono">X {(Math.round((thumbX - centerX) / 120 * 100)) / 100}</span>
-          <span className="font-mono">Y {(Math.round((thumbY - centerY) / 120 * 100)) / 100}</span>
-          <span className="font-mono">| {Math.round(ratio * 100)}%</span>
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2">
+          <p style={{
+            fontFamily: RETRO,
+            fontSize: '9px',
+            color: powerColor,
+            textShadow: '1px 1px 0 rgba(0,0,0,0.8)',
+            letterSpacing: '1px',
+          }}>
+            {Math.round(ratio * 100)}%
+          </p>
         </div>
       )}
     </div>
