@@ -1,0 +1,55 @@
+import { useState, useEffect } from 'react';
+import HostPage from './pages/HostPage';
+import ControllerPage from './pages/ControllerPage';
+import JoinPage from './pages/JoinPage';
+
+type Route = 'home' | 'host' | 'join' | 'controller';
+
+function getRoute(): { route: Route; roomCode: string } {
+  const hash = window.location.hash.slice(1); // remove #
+  if (hash === '/host') return { route: 'host', roomCode: '' };
+  if (hash.startsWith('/join/')) return { route: 'join', roomCode: hash.slice(6) };
+  if (hash.startsWith('/join')) return { route: 'join', roomCode: '' };
+  if (hash.startsWith('/play/')) return { route: 'controller', roomCode: hash.slice(6) };
+  return { route: 'home', roomCode: '' };
+}
+
+export default function App() {
+  const [{ route, roomCode }, setRouteState] = useState(getRoute);
+
+  useEffect(() => {
+    const handler = () => setRouteState(getRoute());
+    window.addEventListener('hashchange', handler);
+    return () => window.removeEventListener('hashchange', handler);
+  }, []);
+
+  switch (route) {
+    case 'host':
+      return <HostPage />;
+    case 'join':
+      return <JoinPage initialRoomCode={roomCode} />;
+    case 'controller':
+      return <ControllerPage roomCode={roomCode} />;
+    default:
+      return (
+        <div className="flex flex-col items-center justify-center h-full gap-8 p-8">
+          <h1 className="text-5xl font-bold text-amber-400">Desert Golf</h1>
+          <p className="text-xl text-amber-200/70">Multiplayer Party Game</p>
+          <div className="flex flex-col gap-4 w-64">
+            <a
+              href="#/host"
+              className="bg-amber-500 hover:bg-amber-400 text-black font-bold py-4 px-8 rounded-xl text-center text-lg transition-colors"
+            >
+              Host Game (TV)
+            </a>
+            <a
+              href="#/join"
+              className="bg-purple-600 hover:bg-purple-500 text-white font-bold py-4 px-8 rounded-xl text-center text-lg transition-colors"
+            >
+              Join Game (Phone)
+            </a>
+          </div>
+        </div>
+      );
+  }
+}
