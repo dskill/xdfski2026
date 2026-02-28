@@ -43,11 +43,9 @@ const HOLE_RADIUS = 16;
 
 // ─── Ski Mode Constants ───
 const SKI_CAMERA_SPEED = 6;          // constant downhill camera scroll per tick
-const SKI_LATERAL_DRAG = 0.92;
-const SKI_MAX_LATERAL_SPEED = 8;     // cap on left/right speed
-const SKI_IMPULSE_SCALE = 1.0;       // reduced from 3.0 — less sensitive input
-const SKI_VERTICAL_IMPULSE_SCALE = 0.5; // gentle speed tweak from analog up/down
+const SKI_MAX_LATERAL_SPEED = 6;     // max left/right speed from full analog tilt
 const SKI_SPEED_VARIANCE = 2;        // how much faster/slower than camera player can go
+const SKI_LERP = 0.12;              // smoothing factor for velocity toward target
 const SKI_WIPEOUT_TICKS = 45;
 const SKI_COURSE_WIDTH = 1920;
 const SKI_OBSTACLE_BAND = 400;
@@ -102,15 +100,15 @@ async function generateDefaultSprite() {
 
   console.log('[SPRITE] Generating default sprite...');
   try {
-    const prompt = `Create a pixel art character sprite sheet for a top-down 2D skiing game.
+    const prompt = `Create a pixel art character sprite sheet for a 2D downhill skiing game (like SkiFree).
 Create a horizontal sprite sheet with exactly 3 frames, each 64x64 pixels (total image: 192x64).
-The character is viewed from above/behind as they ski DOWNHILL (toward the bottom of the screen).
+The character FACES THE VIEWER (front-facing) — we see their face, chest, and the front of their skis.
 
-Frame 1 (leftmost): Skiing straight down — skis parallel, pointing down, body centered
-Frame 2 (middle): Turning LEFT — skis angled to the LEFT side of the frame, body leaning left
-Frame 3 (rightmost): Turning RIGHT — skis angled to the RIGHT side of the frame, body leaning right
+Frame 1 (leftmost): Skiing straight toward the viewer — skis parallel, body facing forward, symmetrical pose
+Frame 2 (middle): Skiing to THEIR LEFT (viewer's right) — body and skis angled so the character moves to the LEFT side of the frame, leaning into the turn
+Frame 3 (rightmost): Skiing to THEIR RIGHT (viewer's left) — body and skis angled so the character moves to the RIGHT side of the frame, leaning into the turn
 
-IMPORTANT: The skis must always point in the direction of travel. When turning left, both skis angle left. When turning right, both skis angle right. When going straight, skis point straight down.
+CRITICAL: The character must ALWAYS face the viewer (we see their face/goggles in every frame). They are skiing TOWARD the camera. Do NOT show the character's back.
 
 The character is a generic skier wearing a blue ski jacket, red ski pants, goggles, and holding ski poles. They should be on skis.
 Style: 16-bit retro pixel art, bright colors, clean outlines, solid pure white (#FFFFFF) background.
@@ -463,15 +461,15 @@ const requestHandler = async (req, res) => {
         const mimeType = `image/${base64Match[1]}`;
         const base64Data = base64Match[2];
 
-        let prompt = `Convert this selfie photo into a pixel art character sprite sheet for a top-down 2D skiing game.
+        let prompt = `Convert this selfie photo into a pixel art character sprite sheet for a 2D downhill skiing game (like SkiFree).
 Create a horizontal sprite sheet with exactly 3 frames, each 64x64 pixels (total image: 192x64).
-The character is viewed from above/behind as they ski DOWNHILL (toward the bottom of the screen).
+The character FACES THE VIEWER (front-facing) — we see their face, chest, and the front of their skis.
 
-Frame 1 (leftmost): Skiing straight down — skis parallel, pointing down, body centered
-Frame 2 (middle): Turning LEFT — skis angled to the LEFT side of the frame, body leaning left
-Frame 3 (rightmost): Turning RIGHT — skis angled to the RIGHT side of the frame, body leaning right
+Frame 1 (leftmost): Skiing straight toward the viewer — skis parallel, body facing forward, symmetrical pose
+Frame 2 (middle): Skiing to THEIR LEFT (viewer's right) — body and skis angled so the character moves to the LEFT side of the frame, leaning into the turn
+Frame 3 (rightmost): Skiing to THEIR RIGHT (viewer's left) — body and skis angled so the character moves to the RIGHT side of the frame, leaning into the turn
 
-IMPORTANT: The skis must always point in the direction of travel. When turning left, both skis angle left. When turning right, both skis angle right. When going straight, skis point straight down.
+CRITICAL: The character must ALWAYS face the viewer (we see their face/goggles in every frame). They are skiing TOWARD the camera. Do NOT show the character's back.
 
 The character should be wearing ski gear: goggles, ski jacket, ski pants, and holding ski poles. They should be on skis.
 Style: 16-bit retro pixel art, bright colors, clean outlines, solid pure white (#FFFFFF) background.
@@ -810,6 +808,8 @@ function startSki(room) {
     player.y = 100;
     player.vx = 0;
     player.vy = SKI_CAMERA_SPEED;
+    player.targetVx = 0;   // target lateral velocity from analog input
+    player.targetVy = SKI_CAMERA_SPEED; // target downhill velocity
     player.alive = true;
     player.distance = 0;
     player.wipeoutTimer = 0;
@@ -868,24 +868,21 @@ function skiTick(roomId) {
       // During wipeout, drift at camera speed, bleed off lateral
       player.vy = SKI_CAMERA_SPEED;
       player.vx *= 0.9;
-      player.x += player.vx;
-      player.y += player.vy;
+      player.targetVx = 0;
+      player.targetVy = SKI_CAMERA_SPEED;
     } else {
-      // Lateral drag
-      player.vx *= SKI_LATERAL_DRAG;
-
-      // Clamp lateral speed
-      if (player.vx > SKI_MAX_LATERAL_SPEED) player.vx = SKI_MAX_LATERAL_SPEED;
-      if (player.vx < -SKI_MAX_LATERAL_SPEED) player.vx = -SKI_MAX_LATERAL_SPEED;
-
-      // Move
-      player.x += player.vx;
-      player.y += player.vy;
-
-      // Clamp to course bounds
-      if (player.x < 0) { player.x = 0; player.vx = Math.abs(player.vx) * 0.5; }
-      if (player.x > SKI_COURSE_WIDTH) { player.x = SKI_COURSE_WIDTH; player.vx = -Math.abs(player.vx) * 0.5; }
+      // Smoothly lerp velocity toward target
+      player.vx += (player.targetVx - player.vx) * SKI_LERP;
+      player.vy += (player.targetVy - player.vy) * SKI_LERP;
     }
+
+    // Move
+    player.x += player.vx;
+    player.y += player.vy;
+
+    // Clamp to course bounds
+    if (player.x < 0) { player.x = 0; player.vx = 0; }
+    if (player.x > SKI_COURSE_WIDTH) { player.x = SKI_COURSE_WIDTH; player.vx = 0; }
 
     // Clamp player to stay on screen (never go off top or bottom)
     const topBound = ski.cameraY + 40;
@@ -1320,13 +1317,9 @@ wss.on('connection', (ws, req) => {
         const sdx = Number.isFinite(sdxRaw) ? Math.max(-1, Math.min(1, sdxRaw)) : 0;
         const sdyRaw = Number(message.dy);
         const sdy = Number.isFinite(sdyRaw) ? Math.max(-1, Math.min(1, sdyRaw)) : 0;
-        skiPlayer.vx += sdx * SKI_IMPULSE_SCALE;
-        skiPlayer.vy += sdy * SKI_VERTICAL_IMPULSE_SCALE;
-        // Clamp vertical speed to camera speed +/- variance
-        const minVy = SKI_CAMERA_SPEED - SKI_SPEED_VARIANCE;
-        const maxVy = SKI_CAMERA_SPEED + SKI_SPEED_VARIANCE;
-        if (skiPlayer.vy < minVy) skiPlayer.vy = minVy;
-        if (skiPlayer.vy > maxVy) skiPlayer.vy = maxVy;
+        // Set target velocities directly — physics loop will smoothly lerp toward them
+        skiPlayer.targetVx = sdx * SKI_MAX_LATERAL_SPEED;
+        skiPlayer.targetVy = SKI_CAMERA_SPEED + sdy * SKI_SPEED_VARIANCE;
         break;
       }
 
