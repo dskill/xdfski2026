@@ -108,15 +108,11 @@ export function renderSkiFrame(
     const screenY = player.y - cameraY;
     if (screenY < -100 || screenY > h + 100) continue;
 
-    // Wipeout tumble — spin around sprite center
+    // Wipeout — shake side-to-side, drift up to show slowing
     if (player.wipeoutTimer > 0) {
-      const spriteCenter = -8; // approx vertical center of sprite
-      ctx.save();
-      ctx.translate(screenX, screenY + spriteCenter);
-      ctx.rotate(player.wipeoutTimer * 0.3);
-      ctx.translate(0, -spriteCenter);
-      drawSkier(ctx, 0, 0, player);
-      ctx.restore();
+      const shake = Math.sin(player.wipeoutTimer * 1.5) * 8;
+      const driftUp = (45 - player.wipeoutTimer) * 0.6; // drift upward over time
+      drawSkier(ctx, screenX + shake, screenY - driftUp, player);
     } else if (player.trickTimer > 0) {
       // Trick animation: cycle through frames, scale up to show "air"
       const trickScale = 1.0 + 0.4 * Math.sin((player.trickTimer / 30) * Math.PI);
