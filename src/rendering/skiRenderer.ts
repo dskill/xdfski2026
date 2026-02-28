@@ -133,7 +133,7 @@ export function renderSkiFrame(
     ctx.fillStyle = '#000';
     ctx.font = 'bold 14px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(player.name, screenX, screenY - 30);
+    ctx.fillText(player.name, screenX, screenY - 16);
   }
 
   // ── Yeti ──
@@ -215,78 +215,87 @@ function drawSkier(
       let frame = 0;
       if (player.vx < -1) frame = 1;
       else if (player.vx > 1) frame = 2;
-      drawSprite(ctx, player.spriteUrl, x, y, frame, 0.35, false);
+      drawSprite(ctx, player.spriteUrl, x, y, frame, 0.175, false);
       return;
     }
   }
 
-  // Fallback: simple skier shape
+  // Fallback: simple skier shape (half size)
   const color = player.color;
+  const s = 0.5; // scale factor
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(s, s);
 
   // Body
   ctx.fillStyle = color;
   ctx.beginPath();
-  ctx.arc(x, y - 12, 6, 0, Math.PI * 2);
+  ctx.arc(0, -12, 6, 0, Math.PI * 2);
   ctx.fill();
 
   // Torso
-  ctx.fillRect(x - 3, y - 6, 6, 10);
+  ctx.fillRect(-3, -6, 6, 10);
 
   // Skis
   ctx.fillStyle = '#444';
   const skew = player.vx * 0.5;
-  ctx.fillRect(x - 8 + skew, y + 4, 16, 3);
+  ctx.fillRect(-8 + skew, 4, 16, 3);
 
   // Poles (lines)
   ctx.strokeStyle = '#666';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.moveTo(x - 3, y - 2);
-  ctx.lineTo(x - 12, y + 6);
-  ctx.moveTo(x + 3, y - 2);
-  ctx.lineTo(x + 12, y + 6);
+  ctx.moveTo(-3, -2);
+  ctx.lineTo(-12, 6);
+  ctx.moveTo(3, -2);
+  ctx.lineTo(12, 6);
   ctx.stroke();
 
   // Eyes
   ctx.fillStyle = '#000';
-  ctx.fillRect(x - 3, y - 14, 2, 2);
-  ctx.fillRect(x + 1, y - 14, 2, 2);
+  ctx.fillRect(-3, -14, 2, 2);
+  ctx.fillRect(1, -14, 2, 2);
+
+  ctx.restore();
 }
 
 function drawTree(ctx: CanvasRenderingContext2D, x: number, y: number) {
+  const s = 3; // 3x scale
+
   // Shadow
   ctx.fillStyle = 'rgba(0, 0, 0, 0.15)';
   ctx.beginPath();
-  ctx.ellipse(x + 3, y + 2, 14, 6, 0, 0, Math.PI * 2);
+  ctx.ellipse(x + 3 * s, y + 2 * s, 14 * s, 6 * s, 0, 0, Math.PI * 2);
   ctx.fill();
 
   // Trunk
   ctx.fillStyle = '#8B4513';
-  ctx.fillRect(x - 3, y - 5, 6, 12);
+  ctx.fillRect(x - 3 * s, y - 5 * s, 6 * s, 12 * s);
 
   // Canopy (two triangles for depth)
   ctx.fillStyle = '#228B22';
   ctx.beginPath();
-  ctx.moveTo(x, y - 30);
-  ctx.lineTo(x - 14, y - 5);
-  ctx.lineTo(x + 14, y - 5);
+  ctx.moveTo(x, y - 30 * s);
+  ctx.lineTo(x - 14 * s, y - 5 * s);
+  ctx.lineTo(x + 14 * s, y - 5 * s);
   ctx.closePath();
   ctx.fill();
 
   ctx.fillStyle = '#2E8B57';
   ctx.beginPath();
-  ctx.moveTo(x, y - 22);
-  ctx.lineTo(x - 11, y - 2);
-  ctx.lineTo(x + 11, y - 2);
+  ctx.moveTo(x, y - 22 * s);
+  ctx.lineTo(x - 11 * s, y - 2 * s);
+  ctx.lineTo(x + 11 * s, y - 2 * s);
   ctx.closePath();
   ctx.fill();
 
   // Snow on top
   ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
   ctx.beginPath();
-  ctx.moveTo(x, y - 30);
-  ctx.lineTo(x - 5, y - 24);
-  ctx.lineTo(x + 5, y - 24);
+  ctx.moveTo(x, y - 30 * s);
+  ctx.lineTo(x - 5 * s, y - 24 * s);
+  ctx.lineTo(x + 5 * s, y - 24 * s);
   ctx.closePath();
   ctx.fill();
 }

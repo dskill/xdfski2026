@@ -753,13 +753,13 @@ function startSki(room) {
 
 function generateObstacleBand(ski, y) {
   const rng = ski.rng;
-  const count = 2 + Math.floor(rng() * 3); // 2-4 obstacles per band
+  const count = 1 + Math.floor(rng() * 2); // 1-2 obstacles per band (fewer)
   for (let i = 0; i < count; i++) {
     const roll = rng();
     let type, w, h;
-    if (roll < 0.60) {
-      type = 'tree'; w = 30; h = 30;
-    } else if (roll < 0.85) {
+    if (roll < 0.35) {
+      type = 'tree'; w = 90; h = 90; // 3x bigger trees
+    } else if (roll < 0.70) {
       type = 'rock'; w = 25; h = 25;
     } else {
       type = 'jump'; w = 40; h = 20;
@@ -841,8 +841,8 @@ function skiTick(roomId) {
       // Only check nearby obstacles
       if (Math.abs(obs.y - player.y) > collisionRange) continue;
 
-      // AABB overlap (player hitbox ~20x20 centered)
-      const pw = 20, ph = 20;
+      // AABB overlap (player hitbox ~10x10 centered — half-size player)
+      const pw = 10, ph = 10;
       const px = player.x - pw / 2, py = player.y - ph / 2;
       const ox = obs.x - obs.w / 2, oy = obs.y - obs.h / 2;
 

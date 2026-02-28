@@ -1,4 +1,4 @@
-import { useRef, useState, useCallback } from 'react';
+import { useRef, useState, useCallback, useEffect } from 'react';
 
 interface Props {
   onInput: (x: number, y: number, magnitude: number) => void;
@@ -15,8 +15,11 @@ interface DragState {
 export default function AnalogPadInput({ onInput }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
+  const dragRef = useRef<DragState | null>(null);
+  const onInputRef = useRef(onInput);
+  onInputRef.current = onInput;
 
-  const getPos = (e: React.TouchEvent | React.MouseEvent) => {
+  const getPos = (e: React.TouchEvent | React.MouseEvent | TouchEvent | MouseEvent) => {
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return { x: 0, y: 0 };
 
@@ -25,43 +28,75 @@ export default function AnalogPadInput({ onInput }: Props) {
       return { x: pointer.clientX - rect.left, y: pointer.clientY - rect.top };
     }
 
-    const mouseEvent = e as React.MouseEvent;
+    const mouseEvent = e as MouseEvent;
     return { x: mouseEvent.clientX - rect.left, y: mouseEvent.clientY - rect.top };
   };
 
-  const report = (nextX: number, nextY: number, startX: number, startY: number) => {
+  const report = useCallback((nextX: number, nextY: number, startX: number, startY: number) => {
     const dx = nextX - startX;
     const dy = nextY - startY;
     const mag = Math.min(Math.hypot(dx, dy), 120);
     const x = Math.max(-1, Math.min(1, dx / 120));
     const y = Math.max(-1, Math.min(1, dy / 120));
-    onInput(x, y, mag / 120);
-  };
+    onInputRef.current(x, y, mag / 120);
+  }, []);
 
   const onStart = useCallback((e: React.TouchEvent | React.MouseEvent) => {
     e.preventDefault();
     const pos = getPos(e);
-    setDrag({ startX: pos.x, startY: pos.y, currentX: pos.x, currentY: pos.y, active: true });
-    onInput(0, 0, 0);
-  }, [onInput]);
+    const state = { startX: pos.x, startY: pos.y, currentX: pos.x, currentY: pos.y, active: true };
+    setDrag(state);
+    dragRef.current = state;
+    onInputRef.current(0, 0, 0);
+  }, []);
 
-  const onMove = useCallback((e: React.TouchEvent | React.MouseEvent) => {
+  const onTouchMove = useCallback((e: React.TouchEvent) => {
     e.preventDefault();
     setDrag((prev) => {
       if (!prev?.active) return prev;
       const pos = getPos(e);
       report(pos.x, pos.y, prev.startX, prev.startY);
-      return { ...prev, currentX: pos.x, currentY: pos.y };
+      const next = { ...prev, currentX: pos.x, currentY: pos.y };
+      dragRef.current = next;
+      return next;
     });
-  }, [onInput]);
+  }, [report]);
 
   const onEnd = useCallback(() => {
     setDrag((prev) => {
       if (!prev?.active) return prev;
-      onInput(0, 0, 0);
+      onInputRef.current(0, 0, 0);
+      dragRef.current = null;
       return null;
     });
-  }, [onInput]);
+  }, []);
+
+  // Window-level mouse listeners so dragging outside the pad still tracks
+  useEffect(() => {
+    const onWindowMouseMove = (e: MouseEvent) => {
+      const prev = dragRef.current;
+      if (!prev?.active) return;
+      const pos = getPos(e);
+      report(pos.x, pos.y, prev.startX, prev.startY);
+      const next = { ...prev, currentX: pos.x, currentY: pos.y };
+      dragRef.current = next;
+      setDrag(next);
+    };
+
+    const onWindowMouseUp = () => {
+      if (!dragRef.current?.active) return;
+      onInputRef.current(0, 0, 0);
+      dragRef.current = null;
+      setDrag(null);
+    };
+
+    window.addEventListener('mousemove', onWindowMouseMove);
+    window.addEventListener('mouseup', onWindowMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', onWindowMouseMove);
+      window.removeEventListener('mouseup', onWindowMouseUp);
+    };
+  }, [report]);
 
   const activeX = drag?.active ? drag.currentX : drag?.startX;
   const activeY = drag?.active ? drag.currentY : drag?.startY;
@@ -81,13 +116,10 @@ export default function AnalogPadInput({ onInput }: Props) {
       ref={containerRef}
       className="w-full h-full relative touch-none select-none rounded-2xl bg-black/10"
       onTouchStart={onStart}
-      onTouchMove={onMove}
+      onTouchMove={onTouchMove}
       onTouchEnd={onEnd}
       onTouchCancel={onEnd}
       onMouseDown={onStart}
-      onMouseMove={onMove}
-      onMouseUp={onEnd}
-      onMouseLeave={onEnd}
     >
       <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
         <svg className="w-56 h-56 opacity-50" viewBox="0 0 100 100">
