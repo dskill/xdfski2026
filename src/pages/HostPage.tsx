@@ -312,7 +312,7 @@ export default function HostPage({ testMode = false }: Props) {
       )}
 
       {testMode && gamePhase === 'playing' && (
-        <div className="absolute bottom-4 right-4 flex gap-2">
+        <div className="absolute bottom-4 left-4 flex gap-2">
           <div className="w-48 h-48 bg-black/30 rounded-2xl backdrop-blur-sm">
             <AnalogPadInput onInput={handleTestAnalog} />
           </div>

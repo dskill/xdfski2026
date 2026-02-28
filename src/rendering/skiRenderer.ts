@@ -134,11 +134,11 @@ function updateAndDrawScorePopups(ctx: CanvasRenderingContext2D, cameraY: number
     const alpha = p.life / p.maxLife;
 
     ctx.globalAlpha = alpha;
-    ctx.font = `bold 14px ${RETRO_FONT}`;
+    ctx.font = `bold 20px ${RETRO_FONT}`;
     ctx.textAlign = 'center';
     // Outline
     ctx.strokeStyle = '#000';
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 4;
     ctx.strokeText(p.text, screenX, screenY);
     // Fill
     ctx.fillStyle = p.color;
@@ -287,7 +287,7 @@ export function renderSkiFrame(
     // Detect score changes for floating popups
     const ps = prevScore[player.id] ?? player.score;
     if (player.score !== ps) {
-      spawnScorePopup(screenX, screenY - 30, player.score - ps);
+      spawnScorePopup(player.x, player.y - 30, player.score - ps);
     }
     prevScore[player.id] = player.score;
 
@@ -308,12 +308,6 @@ export function renderSkiFrame(
       drawSkier(ctx, screenX, screenY, player);
     }
 
-    // Name tag + score
-    ctx.fillStyle = '#000';
-    ctx.font = `bold 14px ${RETRO_FONT}`;
-    ctx.textAlign = 'center';
-    const labelY = player.trickTimer > 0 ? screenY - 45 : screenY - 20;
-    ctx.fillText(`${player.name} (${player.score})`, screenX, labelY);
   }
 
   // ── Particles (drawn on top of players) ──
