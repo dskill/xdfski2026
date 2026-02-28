@@ -5,7 +5,8 @@ import LobbyOverlay from '../components/host/LobbyOverlay';
 import ScoreboardOverlay from '../components/host/ScoreboardOverlay';
 import JoinQRBadge from '../components/host/JoinQRBadge';
 import AnalogPadInput from '../components/controller/AnalogPadInput';
-import { startMusic, playJumpSound, playCrashSound } from '../audio/music';
+import SnowballInput from '../components/controller/SnowballInput';
+import { startMusic, playJumpSound, playCrashSound, playThrowSound } from '../audio/music';
 import type { SkiState } from '../rendering/skiRenderer';
 
 interface PlayerInfo {
@@ -31,6 +32,11 @@ export default function HostPage({ testMode = false }: Props) {
   const keyStateRef = useRef({ up: false, down: false, left: false, right: false });
   const testInputInterval = useRef<ReturnType<typeof setInterval> | null>(null);
   const prevPlayersRef = useRef<Record<string, { wipeoutTimer: number; trickTimer: number; score: number }>>({});
+  const prevSnowballCountRef = useRef(0);
+  const [testSnowballCooldown, setTestSnowballCooldown] = useState(0);
+  const testCooldownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
 
   // Create room and connect
   useEffect(() => {
@@ -85,6 +91,12 @@ export default function HostPage({ testMode = false }: Props) {
         prevPlayersRef.current = Object.fromEntries(
           Object.entries(players).map(([id, p]) => [id, { wipeoutTimer: p.wipeoutTimer, trickTimer: p.trickTimer, score: p.score }])
         );
+        // Detect snowball throw sound (new snowball appeared)
+        const snowballs = (msg as any).snowballs as any[] || [];
+        if (snowballs.length > prevSnowballCountRef.current) {
+          playThrowSound();
+        }
+        prevSnowballCountRef.current = snowballs.length;
         setSkiState(msg as unknown as SkiState);
       }),
       addHandler('game:ski-over', (msg) => {
@@ -111,8 +123,40 @@ export default function HostPage({ testMode = false }: Props) {
     send({ type: 'game:restart' });
   }, [send]);
 
+  const toggleFullscreen = useCallback(() => {
+    if (!document.fullscreenElement) {
+      containerRef.current?.requestFullscreen();
+    } else {
+      document.exitFullscreen();
+    }
+  }, []);
+
+  useEffect(() => {
+    const onChange = () => setIsFullscreen(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
+
   const handleTestAnalog = useCallback((dx: number, dy: number, _magnitude: number) => {
     send({ type: 'game:ski-input', dx, dy });
+  }, [send]);
+
+  const handleTestSnowball = useCallback((dx: number, dy: number, power: number) => {
+    send({ type: 'game:ski-snowball', dx, dy, power });
+    setTestSnowballCooldown(2);
+    if (testCooldownTimerRef.current) clearInterval(testCooldownTimerRef.current);
+    const startTime = Date.now();
+    testCooldownTimerRef.current = setInterval(() => {
+      const elapsed = (Date.now() - startTime) / 1000;
+      const remaining = 2 - elapsed;
+      if (remaining <= 0) {
+        setTestSnowballCooldown(0);
+        if (testCooldownTimerRef.current) clearInterval(testCooldownTimerRef.current);
+        testCooldownTimerRef.current = null;
+      } else {
+        setTestSnowballCooldown(remaining);
+      }
+    }, 50);
   }, [send]);
 
   useEffect(() => {
@@ -191,6 +235,10 @@ export default function HostPage({ testMode = false }: Props) {
           keyStateRef.current.down = true;
           startLoop();
         }
+      } else if (event.key === ' ') {
+        // Spacebar: throw snowball forward (upward in game coords)
+        event.preventDefault();
+        send({ type: 'game:ski-snowball', dx: 0, dy: -1, power: 1 });
       }
     };
 
@@ -229,8 +277,23 @@ export default function HostPage({ testMode = false }: Props) {
   }, [testMode, gamePhase, send]);
 
   return (
-    <div className="w-full h-full relative overflow-hidden bg-black">
+    <div ref={containerRef} className="w-full h-full relative overflow-hidden bg-black">
       <SkiCanvas skiState={skiState} phase={gamePhase} />
+
+      {/* Fullscreen button */}
+      <button
+        onClick={toggleFullscreen}
+        className="absolute top-4 left-4 z-50 bg-black/50 hover:bg-black/70 text-white p-2 rounded-lg transition-colors"
+        title={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+      >
+        <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+          {isFullscreen ? (
+            <path strokeLinecap="round" strokeLinejoin="round" d="M9 9V4.5M9 9H4.5M9 9L3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5l5.25 5.25" />
+          ) : (
+            <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" />
+          )}
+        </svg>
+      </button>
 
       {gamePhase === 'lobby' && (
         <LobbyOverlay
@@ -249,8 +312,13 @@ export default function HostPage({ testMode = false }: Props) {
       )}
 
       {testMode && gamePhase === 'playing' && (
-        <div className="absolute bottom-4 right-4 w-48 h-48 bg-black/30 rounded-2xl backdrop-blur-sm">
-          <AnalogPadInput onInput={handleTestAnalog} />
+        <div className="absolute bottom-4 right-4 flex gap-2">
+          <div className="w-48 h-48 bg-black/30 rounded-2xl backdrop-blur-sm">
+            <AnalogPadInput onInput={handleTestAnalog} />
+          </div>
+          <div className="w-36 h-48 bg-black/30 rounded-2xl backdrop-blur-sm">
+            <SnowballInput onThrow={handleTestSnowball} cooldownRemaining={testSnowballCooldown} />
+          </div>
         </div>
       )}
     </div>

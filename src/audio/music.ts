@@ -275,6 +275,24 @@ export function playCrashSound() {
   setTimeout(() => { thud.dispose(); crunch.dispose(); }, 1000);
 }
 
+// Snowball throw: short whoosh
+export function playThrowSound() {
+  if (!started) return;
+  const whoosh = new Tone.NoiseSynth({
+    noise: { type: 'pink' },
+    envelope: { attack: 0.01, decay: 0.15, sustain: 0, release: 0.1 },
+    volume: -14,
+  }).connect(reverb!);
+  whoosh.triggerAttackRelease('16n');
+  const pew = new Tone.Synth({
+    oscillator: { type: 'sine' },
+    envelope: { attack: 0.01, decay: 0.08, sustain: 0, release: 0.05 },
+    volume: -16,
+  }).connect(reverb!);
+  pew.triggerAttackRelease('C5', '32n', Tone.now() + 0.02);
+  setTimeout(() => { whoosh.dispose(); pew.dispose(); }, 1000);
+}
+
 // Wipeout: extended crash + descending tone
 export function playWipeoutSound() {
   if (!started) return;

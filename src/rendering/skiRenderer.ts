@@ -23,9 +23,16 @@ export interface SkiObstacle {
   y: number;
 }
 
+export interface SkiSnowball {
+  x: number;
+  y: number;
+  ownerId: string;
+}
+
 export interface SkiState {
   players: Record<string, SkiPlayer>;
   obstacles: SkiObstacle[];
+  snowballs: SkiSnowball[];
   yeti: { x: number; y: number } | null;
   cameraY: number;
   timeRemaining: number;
@@ -87,6 +94,58 @@ function updateAndDrawParticles(ctx: CanvasRenderingContext2D) {
 // Track previous trickTimer per player to detect transitions inside the render loop
 const prevTrick: Record<string, number> = {};
 const prevWipeout: Record<string, number> = {};
+const prevScore: Record<string, number> = {};
+
+// Track previous snowball positions for impact particles
+let prevSnowballCount = 0;
+
+// Retro font
+const RETRO_FONT = "'Press Start 2P', monospace";
+
+// ── Floating Score Popups ──
+interface ScorePopup {
+  x: number;      // world X
+  y: number;      // world Y at spawn
+  text: string;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+const scorePopups: ScorePopup[] = [];
+
+function spawnScorePopup(worldX: number, worldY: number, delta: number) {
+  const text = delta > 0 ? `+${delta}` : `${delta}`;
+  const color = delta > 0 ? '#00FF00' : '#FF4444';
+  scorePopups.push({ x: worldX, y: worldY, text, color, life: 50, maxLife: 50 });
+}
+
+function updateAndDrawScorePopups(ctx: CanvasRenderingContext2D, cameraY: number) {
+  for (let i = scorePopups.length - 1; i >= 0; i--) {
+    const p = scorePopups[i];
+    p.life--;
+    if (p.life <= 0) {
+      scorePopups.splice(i, 1);
+      continue;
+    }
+    const progress = 1 - p.life / p.maxLife;
+    const screenX = p.x;
+    const screenY = p.y - cameraY - progress * 60; // float upward
+    const alpha = p.life / p.maxLife;
+
+    ctx.globalAlpha = alpha;
+    ctx.font = `bold 14px ${RETRO_FONT}`;
+    ctx.textAlign = 'center';
+    // Outline
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 3;
+    ctx.strokeText(p.text, screenX, screenY);
+    // Fill
+    ctx.fillStyle = p.color;
+    ctx.fillText(p.text, screenX, screenY);
+  }
+  ctx.globalAlpha = 1;
+}
 
 // Procedural snow dots (fixed seed for stability)
 const snowDots: { x: number; y: number; size: number }[] = [];
@@ -114,13 +173,13 @@ export function renderSkiFrame(
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = '#333';
-    ctx.font = 'bold 48px sans-serif';
+    ctx.font = `bold 48px ${RETRO_FONT}`;
     ctx.textAlign = 'center';
     ctx.fillText('Ski Mode', w / 2, h / 2);
     return;
   }
 
-  const { players, obstacles, yeti, cameraY, timeRemaining } = state;
+  const { players, obstacles, snowballs, yeti, cameraY, timeRemaining } = state;
 
   // ── Snow background ──
   const grad = ctx.createLinearGradient(0, 0, 0, h);
@@ -158,6 +217,52 @@ export function renderSkiFrame(
     }
   }
 
+  // ── Snowballs ──
+  const currentSnowballCount = snowballs ? snowballs.length : 0;
+  if (snowballs) {
+    for (const sb of snowballs) {
+      const sbScreenX = sb.x;
+      const sbScreenY = sb.y - cameraY;
+      if (sbScreenY < -30 || sbScreenY > h + 30) continue;
+
+      // Drop shadow on ground
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+      ctx.beginPath();
+      ctx.ellipse(sbScreenX + 3, sbScreenY + 10, 9, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Black outline
+      ctx.fillStyle = '#000000';
+      ctx.beginPath();
+      ctx.arc(sbScreenX, sbScreenY, 9, 0, Math.PI * 2);
+      ctx.fill();
+
+      // White snowball
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(sbScreenX, sbScreenY, 7, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Highlight
+      ctx.fillStyle = 'rgba(200, 230, 255, 0.8)';
+      ctx.beginPath();
+      ctx.arc(sbScreenX - 2, sbScreenY - 2, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  // Detect snowball impacts: if count dropped AND a player just got wiped out, spawn snow particles
+  if (currentSnowballCount < prevSnowballCount) {
+    for (const player of Object.values(players)) {
+      const pw = prevWipeout[player.id] ?? 0;
+      if (player.wipeoutTimer > 0 && pw === 0) {
+        const screenX = player.x;
+        const screenY = player.y - cameraY;
+        spawnParticles(screenX, screenY, ['#FFFFFF', '#D0E8F0', '#B0D0E8', '#87CEEB'], 15);
+      }
+    }
+  }
+  prevSnowballCount = currentSnowballCount;
+
   // ── Players ──
   const playerList = Object.values(players);
   for (const player of playerList) {
@@ -179,6 +284,13 @@ export function renderSkiFrame(
     prevTrick[player.id] = player.trickTimer;
     prevWipeout[player.id] = player.wipeoutTimer;
 
+    // Detect score changes for floating popups
+    const ps = prevScore[player.id] ?? player.score;
+    if (player.score !== ps) {
+      spawnScorePopup(screenX, screenY - 30, player.score - ps);
+    }
+    prevScore[player.id] = player.score;
+
     // Wipeout — shake side-to-side, drift up to show slowing
     if (player.wipeoutTimer > 0) {
       const shake = Math.sin(player.wipeoutTimer * 1.5) * 8;
@@ -192,18 +304,13 @@ export function renderSkiFrame(
       ctx.scale(trickScale, trickScale);
       drawSkierTrick(ctx, 0, 0, player);
       ctx.restore();
-      // "+100" text
-      ctx.fillStyle = '#FFD700';
-      ctx.font = 'bold 18px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('+100', screenX, screenY - 30);
     } else {
       drawSkier(ctx, screenX, screenY, player);
     }
 
     // Name tag + score
     ctx.fillStyle = '#000';
-    ctx.font = 'bold 14px sans-serif';
+    ctx.font = `bold 14px ${RETRO_FONT}`;
     ctx.textAlign = 'center';
     const labelY = player.trickTimer > 0 ? screenY - 45 : screenY - 20;
     ctx.fillText(`${player.name} (${player.score})`, screenX, labelY);
@@ -211,6 +318,9 @@ export function renderSkiFrame(
 
   // ── Particles (drawn on top of players) ──
   updateAndDrawParticles(ctx);
+
+  // ── Floating score popups ──
+  updateAndDrawScorePopups(ctx, cameraY);
 
   // ── Yeti ──
   if (yeti) {
@@ -229,7 +339,7 @@ export function renderSkiFrame(
   ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
   ctx.fillRect(w / 2 - 60, 12, 120, 50);
   ctx.fillStyle = timeRemaining <= 15 ? '#FF6B6B' : '#fff';
-  ctx.font = 'bold 32px sans-serif';
+  ctx.font = `bold 32px ${RETRO_FONT}`;
   ctx.textAlign = 'center';
   ctx.fillText(timeStr, w / 2, 48);
 
@@ -242,7 +352,7 @@ export function renderSkiFrame(
     ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
     ctx.fillRect(w - 280, yPos - 18, 268, 26);
     ctx.fillStyle = p.color;
-    ctx.font = 'bold 18px sans-serif';
+    ctx.font = `bold 18px ${RETRO_FONT}`;
     ctx.fillText(`${p.name}: ${p.score} pts`, w - 24, yPos);
   }
 }
@@ -403,13 +513,13 @@ function drawJump(ctx: CanvasRenderingContext2D, x: number, y: number) {
 
   // Arrow indicator
   ctx.fillStyle = '#4ECDC4';
-  ctx.font = `bold ${Math.round(20 * s)}px sans-serif`;
+  ctx.font = `bold ${Math.round(20 * s)}px ${RETRO_FONT}`;
   ctx.textAlign = 'center';
   ctx.fillText('⬆', x, y - 4 * s);
 
   // Label
   ctx.fillStyle = 'rgba(78, 205, 196, 0.8)';
-  ctx.font = `bold ${Math.round(10 * s)}px sans-serif`;
+  ctx.font = `bold ${Math.round(10 * s)}px ${RETRO_FONT}`;
   ctx.fillText('JUMP', x, y + 6 * s);
 }
 
@@ -480,7 +590,7 @@ function drawYeti(ctx: CanvasRenderingContext2D, x: number, y: number) {
   }
 
   ctx.fillStyle = '#FF0000';
-  ctx.font = 'bold 16px sans-serif';
+  ctx.font = `bold 16px ${RETRO_FONT}`;
   ctx.textAlign = 'center';
   ctx.fillText('YETI', x, y - 58);
 }

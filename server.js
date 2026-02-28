@@ -56,6 +56,11 @@ const SKI_YETI_SPAWN_OFFSET = 120;
 const SKI_CRASH_PENALTY = 50;        // points lost per crash
 const SKI_TRICK_TICKS = 30;          // duration of trick animation after jump
 const SKI_TRICK_POINTS = 100;        // points earned per trick
+const SKI_SNOWBALL_SPEED = 18;       // snowball travel speed per tick
+const SKI_SNOWBALL_LIFETIME = 90;    // 3 seconds at 30 ticks/sec
+const SKI_SNOWBALL_COOLDOWN = 60;    // 2 seconds at 30 ticks/sec
+const SKI_SNOWBALL_RADIUS = 15;      // collision radius
+const SKI_SNOWBALL_HIT_POINTS = 75;  // points awarded to thrower on hit
 const CANVAS_HEIGHT = 1080;
 const DEFAULT_SPRITE_URL = '/generated/default-sprite.png';
 
@@ -809,6 +814,7 @@ function startSki(room) {
   room.game.ski = {
     cameraY: 0,
     obstacles: [],
+    snowballs: [],
     yeti: null,
     yetiState: 'idle', // 'idle' | 'chasing' | 'fleeing'
     yetiTarget: null,
@@ -830,6 +836,7 @@ function startSki(room) {
     player.wipeoutTimer = 0;
     player.score = 0;
     player.trickTimer = 0;  // > 0 means doing a trick (from jump)
+    player.snowballCooldown = 0;
     if (!player.spriteUrl) {
       player.spriteUrl = DEFAULT_SPRITE_URL;
     }
@@ -883,8 +890,9 @@ function skiTick(roomId) {
   for (const player of Object.values(game.players)) {
     if (!player.alive) continue;
 
-    // Tick down trick timer
+    // Tick down timers
     if (player.trickTimer > 0) player.trickTimer--;
+    if (player.snowballCooldown > 0) player.snowballCooldown--;
 
     if (player.wipeoutTimer > 0) {
       player.wipeoutTimer--;
@@ -963,6 +971,53 @@ function skiTick(roomId) {
 
   // Prune obstacles far behind camera
   ski.obstacles = ski.obstacles.filter(o => o.y > ski.cameraY - 200);
+
+  // ── Snowball physics ──
+  for (let i = ski.snowballs.length - 1; i >= 0; i--) {
+    const sb = ski.snowballs[i];
+    sb.x += sb.vx;
+    sb.y += sb.vy;
+    sb.lifetime--;
+
+    // Remove if expired or off-screen
+    if (sb.lifetime <= 0 || sb.x < -50 || sb.x > SKI_COURSE_WIDTH + 50
+        || sb.y < ski.cameraY - 200 || sb.y > ski.cameraY + CANVAS_HEIGHT + 200) {
+      ski.snowballs.splice(i, 1);
+      continue;
+    }
+
+    // Check collision vs all players (skip owner and wiped-out players)
+    let hit = false;
+    for (const player of Object.values(game.players)) {
+      if (!player.alive || player.id === sb.ownerId) continue;
+      if (player.wipeoutTimer > 0) continue;
+
+      const dx = player.x - sb.x;
+      const dy = player.y - sb.y;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist < SKI_SNOWBALL_RADIUS + 10) {
+        // Hit! Wipeout target, award points to thrower
+        player.wipeoutTimer = SKI_WIPEOUT_TICKS;
+        player.vx = 0;
+        player.vy = SKI_CAMERA_SPEED;
+        player.score = Math.max(0, player.score - SKI_CRASH_PENALTY);
+
+        const thrower = game.players[sb.ownerId];
+        if (thrower) {
+          thrower.score += SKI_SNOWBALL_HIT_POINTS;
+        }
+
+        sb.hitX = sb.x;
+        sb.hitY = sb.y;
+        hit = true;
+        break;
+      }
+    }
+
+    if (hit) {
+      ski.snowballs.splice(i, 1);
+    }
+  }
 
   // Yeti logic — spawns once, 15s before end, knocks over closest player then flees
   if (timeRemaining <= SKI_YETI_LEAD_TIME && !ski.yeti && ski.yetiState !== 'done') {
@@ -1057,6 +1112,7 @@ function skiTick(roomId) {
     type: 'game:ski-state',
     players: playerStates,
     obstacles: visibleObstacles.map(o => ({ type: o.type, x: o.x, y: o.y })),
+    snowballs: ski.snowballs.map(sb => ({ x: sb.x, y: sb.y, ownerId: sb.ownerId })),
     yeti: ski.yeti ? { x: ski.yeti.x, y: ski.yeti.y } : null,
     cameraY: ski.cameraY,
     timeRemaining: Math.ceil(timeRemaining / 30), // send as seconds
@@ -1387,6 +1443,38 @@ wss.on('connection', (ws, req) => {
         // Set target velocities directly — physics loop will smoothly lerp toward them
         skiPlayer.targetVx = sdx * SKI_MAX_LATERAL_SPEED;
         skiPlayer.targetVy = SKI_CAMERA_SPEED + sdy * SKI_SPEED_VARIANCE;
+        break;
+      }
+
+      // ── Ski snowball throw ──
+      case 'game:ski-snowball': {
+        if (!room.game || room.game.gameMode !== 'ski' || room.game.phase !== 'playing') break;
+        const sbPlayer = room.game.players[user.id] || room.game.players[`${user.id}-test`];
+        if (!sbPlayer || !sbPlayer.alive || sbPlayer.wipeoutTimer > 0) break;
+        if (sbPlayer.snowballCooldown > 0) break;
+
+        const sbDxRaw = Number(message.dx);
+        const sbDyRaw = Number(message.dy);
+        const sbPower = Number(message.power);
+        if (!Number.isFinite(sbDxRaw) || !Number.isFinite(sbDyRaw) || !Number.isFinite(sbPower)) break;
+
+        // Normalize direction
+        const sbDist = Math.sqrt(sbDxRaw * sbDxRaw + sbDyRaw * sbDyRaw);
+        if (sbDist < 0.1) break;
+        const sbNx = sbDxRaw / sbDist;
+        const sbNy = sbDyRaw / sbDist;
+
+        // Create snowball projectile at player position
+        room.game.ski.snowballs.push({
+          x: sbPlayer.x,
+          y: sbPlayer.y,
+          vx: sbNx * SKI_SNOWBALL_SPEED,
+          vy: sbNy * SKI_SNOWBALL_SPEED + SKI_CAMERA_SPEED, // inherit camera scroll
+          ownerId: sbPlayer.id,
+          lifetime: SKI_SNOWBALL_LIFETIME,
+        });
+
+        sbPlayer.snowballCooldown = SKI_SNOWBALL_COOLDOWN;
         break;
       }
 

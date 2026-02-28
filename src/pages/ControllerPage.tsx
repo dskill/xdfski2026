@@ -1,11 +1,14 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useWebSocket } from '../network/useWebSocket';
 import AnalogPadInput from '../components/controller/AnalogPadInput';
+import SnowballInput from '../components/controller/SnowballInput';
 import { generateSprite } from '../sprites/api';
 
 interface Props {
   roomCode: string;
 }
+
+const SNOWBALL_COOLDOWN_SECS = 2;
 
 export default function ControllerPage({ roomCode }: Props) {
   const { send, connect, addHandler } = useWebSocket();
@@ -17,6 +20,8 @@ export default function ControllerPage({ roomCode }: Props) {
   const [skiDistance, setSkiDistance] = useState(0);
   const [skiAlive, setSkiAlive] = useState(true);
   const [skiWipeout, setSkiWipeout] = useState(0);
+  const [snowballCooldown, setSnowballCooldown] = useState(0);
+  const cooldownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const connectedRef = useRef(false);
 
   // Connect on mount
@@ -67,6 +72,7 @@ export default function ControllerPage({ roomCode }: Props) {
         setSkiAlive(true);
         setSkiDistance(0);
         setSkiWipeout(0);
+        setSnowballCooldown(0);
       }),
       addHandler('game:ski-state', (msg) => {
         const players = msg.players as Record<string, { alive: boolean; distance: number; wipeoutTimer: number }>;
@@ -94,6 +100,32 @@ export default function ControllerPage({ roomCode }: Props) {
   const handleAnalog = useCallback((dx: number, dy: number, _magnitude: number) => {
     send({ type: 'game:ski-input', dx, dy });
   }, [send]);
+
+  const handleSnowball = useCallback((dx: number, dy: number, power: number) => {
+    send({ type: 'game:ski-snowball', dx, dy, power });
+    // Start local cooldown countdown
+    setSnowballCooldown(SNOWBALL_COOLDOWN_SECS);
+    if (cooldownTimerRef.current) clearInterval(cooldownTimerRef.current);
+    const startTime = Date.now();
+    cooldownTimerRef.current = setInterval(() => {
+      const elapsed = (Date.now() - startTime) / 1000;
+      const remaining = SNOWBALL_COOLDOWN_SECS - elapsed;
+      if (remaining <= 0) {
+        setSnowballCooldown(0);
+        if (cooldownTimerRef.current) clearInterval(cooldownTimerRef.current);
+        cooldownTimerRef.current = null;
+      } else {
+        setSnowballCooldown(remaining);
+      }
+    }, 50);
+  }, [send]);
+
+  // Cleanup cooldown timer
+  useEffect(() => {
+    return () => {
+      if (cooldownTimerRef.current) clearInterval(cooldownTimerRef.current);
+    };
+  }, []);
 
   const canShoot = status === 'playing' && skiAlive && skiWipeout === 0;
 
@@ -158,12 +190,19 @@ export default function ControllerPage({ roomCode }: Props) {
         )}
       </div>
 
-      {/* Slingshot Input Area */}
-      <div className="w-full" style={{ height: '50vh' }}>
+      {/* Split Input Area: Steering (60%) + Snowball (40%) */}
+      <div className="w-full flex gap-2" style={{ height: '50vh' }}>
         {canShoot ? (
-          <AnalogPadInput onInput={handleAnalog} />
+          <>
+            <div className="h-full rounded-2xl overflow-hidden" style={{ width: '60%' }}>
+              <AnalogPadInput onInput={handleAnalog} />
+            </div>
+            <div className="h-full rounded-2xl overflow-hidden" style={{ width: '40%' }}>
+              <SnowballInput onThrow={handleSnowball} cooldownRemaining={snowballCooldown} />
+            </div>
+          </>
         ) : (
-          <div className="flex items-center justify-center h-full">
+          <div className="flex items-center justify-center h-full w-full">
             {status === 'playing' && skiWipeout > 0 && (
               <p className="text-white/30 text-lg">Recovering...</p>
             )}
