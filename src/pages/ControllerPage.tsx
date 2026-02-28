@@ -11,6 +11,7 @@ export default function ControllerPage({ roomCode }: Props) {
   const { send, connect, addHandler } = useWebSocket();
   const [status, setStatus] = useState<'connecting' | 'waiting' | 'playing' | 'sunk' | 'game_over'>('connecting');
   const [playerId, setPlayerId] = useState<string | null>(null);
+  const playerIdRef = useRef<string | null>(null);
   const [playerName, setPlayerName] = useState('');
   const [sunk, setSunk] = useState(false);
   const [atRest, setAtRest] = useState(true);
@@ -37,6 +38,7 @@ export default function ControllerPage({ roomCode }: Props) {
       });
       const { token, id } = await authRes.json();
       setPlayerId(id);
+      playerIdRef.current = id;
       connect(token);
 
       // Generate sprite from selfie if available
@@ -72,8 +74,9 @@ export default function ControllerPage({ roomCode }: Props) {
         setPhase(msg.phase as string);
         setCountdown(msg.countdown as number);
 
-        if (playerId && players[playerId]) {
-          const me = players[playerId];
+        const pid = playerIdRef.current;
+        if (pid && players[pid]) {
+          const me = players[pid];
           setSunk(me.sunk);
           setAtRest(me.atRest);
           setShotCount(me.shotCount);
@@ -92,7 +95,7 @@ export default function ControllerPage({ roomCode }: Props) {
       }),
     ];
     return () => removers.forEach(r => r());
-  }, [addHandler, playerId]);
+  }, [addHandler]);
 
   const handleShot = useCallback((dx: number, dy: number, power: number) => {
     send({ type: 'game:input', dx, dy, power });

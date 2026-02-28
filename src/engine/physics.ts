@@ -65,18 +65,20 @@ export function stepBall(
     // Apply friction
     vx *= FRICTION;
 
-    // Check if at rest
-    const speed = Math.sqrt(vx * vx + vy * vy);
-    if (speed < REST_THRESHOLD) {
+    // Rest detection: on the ground with low horizontal speed
+    // vy doesn't matter much here because gravity constantly adds to it
+    if (Math.abs(vx) < REST_THRESHOLD && Math.abs(vy) < REST_THRESHOLD * 3) {
       vx = 0;
       vy = 0;
       atRest = true;
     }
   }
 
-  // Kill tiny velocities
+  // Kill tiny horizontal drift
   if (Math.abs(vx) < 0.05) vx = 0;
-  if (vx === 0 && Math.abs(vy) < 0.1 && y >= terrainY - BALL_RADIUS - 1) {
+  // Snap to ground if very close and barely moving
+  if (Math.abs(vx) < 0.1 && y >= terrainY - BALL_RADIUS - 2) {
+    vx = 0;
     vy = 0;
     y = terrainY - BALL_RADIUS;
     atRest = true;

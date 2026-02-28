@@ -33,7 +33,7 @@ const TOTAL_HOLES = 9;
 const COUNTDOWN_SECONDS = 10;
 const RESULTS_SECONDS = 3;
 const MAX_POWER = 20;
-const GRAVITY = 0.3;
+const GRAVITY = 0.4;
 const BOUNCE_DAMPING = 0.45;
 const FRICTION = 0.98;
 const REST_THRESHOLD = 0.5;
@@ -167,17 +167,21 @@ function stepBall(ball, heights, holeX, holeY, levelWidth) {
       vy *= BOUNCE_DAMPING;
     }
     vx *= FRICTION;
-    const speed = Math.sqrt(vx * vx + vy * vy);
-    if (speed < REST_THRESHOLD) {
+
+    // Rest detection: on the ground with low horizontal speed
+    // vy doesn't matter here because gravity constantly adds to it
+    if (Math.abs(vx) < REST_THRESHOLD && Math.abs(vy) < REST_THRESHOLD * 3) {
       vx = 0;
       vy = 0;
       atRest = true;
     }
   }
 
-  // Kill tiny velocities
+  // Kill tiny horizontal drift
   if (Math.abs(vx) < 0.05) vx = 0;
-  if (vx === 0 && Math.abs(vy) < 0.1 && y >= terrainY - BALL_RADIUS - 1) {
+  // Snap to ground if very close and barely moving
+  if (Math.abs(vx) < 0.1 && y >= terrainY - BALL_RADIUS - 2) {
+    vx = 0;
     vy = 0;
     y = terrainY - BALL_RADIUS;
     atRest = true;
@@ -679,6 +683,7 @@ wss.on('connection', (ws, req) => {
         rooms.set(roomId, {
           id: roomId,
           participants: new Map(),
+          spriteUrls: {},  // stored at room level so they survive game start
           game: null,
         });
       }
@@ -698,10 +703,13 @@ wss.on('connection', (ws, req) => {
       room.participants.set(id, ws);
 
       // If game exists, add player to it (or re-add on reconnect)
-      const isNewMidGame = room.game && !room.game.players[id] && role !== 'host';
       if (room.game && !room.game.players[id] && role !== 'host') {
         const colorIdx = Object.keys(room.game.players).length;
-        room.game.players[id] = createPlayer(id, username, colorIdx);
+        const player = createPlayer(id, username, colorIdx);
+        if (room.spriteUrls && room.spriteUrls[id]) {
+          player.spriteUrl = room.spriteUrls[id];
+        }
+        room.game.players[id] = player;
         if (room.game.level) {
           room.game.players[id].ball = {
             x: room.game.level.teeX,
@@ -803,7 +811,12 @@ wss.on('connection', (ws, req) => {
         let colorIdx = 0;
         room.participants.forEach((pws, pid) => {
           if (pws.role !== 'host') {
-            room.game.players[pid] = createPlayer(pid, pws.username, colorIdx++);
+            const player = createPlayer(pid, pws.username, colorIdx++);
+            // Copy sprite URL from room-level storage (generated before game start)
+            if (room.spriteUrls && room.spriteUrls[pid]) {
+              player.spriteUrl = room.spriteUrls[pid];
+            }
+            room.game.players[pid] = player;
           }
         });
 
@@ -858,6 +871,10 @@ wss.on('connection', (ws, req) => {
 
       // ── Sprite ready notification ──
       case 'player:sprite': {
+        // Store at room level so it persists even if game hasn't started
+        room.spriteUrls = room.spriteUrls || {};
+        room.spriteUrls[user.id] = message.spriteUrl;
+        // Also store on active game player if game is running
         if (room.game && room.game.players[user.id]) {
           room.game.players[user.id].spriteUrl = message.spriteUrl;
         }

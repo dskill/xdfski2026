@@ -104,13 +104,15 @@ export default function HostPage() {
         setResults(null);
       }),
       addHandler('player:sprite', (msg) => {
+        const pid = msg.playerId as string;
+        const url = msg.spriteUrl as string;
+        // Store in playerStates if player exists, otherwise store in a pending map
+        // The 30Hz game:state broadcast will include spriteUrl from server anyway,
+        // but update immediately for responsiveness
         setPlayerStates(prev => {
           const updated = { ...prev };
-          if (updated[msg.playerId as string]) {
-            updated[msg.playerId as string] = {
-              ...updated[msg.playerId as string],
-              spriteUrl: msg.spriteUrl as string,
-            };
+          if (updated[pid]) {
+            updated[pid] = { ...updated[pid], spriteUrl: url };
           }
           return updated;
         });
