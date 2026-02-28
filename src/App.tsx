@@ -5,17 +5,27 @@ import JoinPage from './pages/JoinPage';
 
 type Route = 'home' | 'host' | 'join' | 'controller';
 
-function getRoute(): { route: Route; roomCode: string } {
+interface RouteState {
+  route: Route;
+  roomCode: string;
+  testMode: boolean;
+}
+
+function getRoute(): RouteState {
   const hash = window.location.hash.slice(1); // remove #
-  if (hash === '/host') return { route: 'host', roomCode: '' };
+  const [path, queryString] = hash.split('?');
+  const query = new URLSearchParams(queryString || '');
+  const testMode = query.get('test') === '1' || query.get('mode') === 'test';
+
+  if (path === '/host') return { route: 'host', roomCode: '', testMode };
   if (hash.startsWith('/join/')) return { route: 'join', roomCode: hash.slice(6) };
-  if (hash.startsWith('/join')) return { route: 'join', roomCode: '' };
+  if (hash.startsWith('/join')) return { route: 'join', roomCode: '' , testMode: false};
   if (hash.startsWith('/play/')) return { route: 'controller', roomCode: hash.slice(6) };
-  return { route: 'home', roomCode: '' };
+  return { route: 'home', roomCode: '', testMode: false };
 }
 
 export default function App() {
-  const [{ route, roomCode }, setRouteState] = useState(getRoute);
+  const [{ route, roomCode, testMode }, setRouteState] = useState(getRoute);
 
   useEffect(() => {
     const handler = () => setRouteState(getRoute());
@@ -25,7 +35,7 @@ export default function App() {
 
   switch (route) {
     case 'host':
-      return <HostPage />;
+      return <HostPage testMode={testMode} />;
     case 'join':
       return <JoinPage initialRoomCode={roomCode} />;
     case 'controller':
@@ -41,6 +51,12 @@ export default function App() {
               className="bg-cyan-500 hover:bg-cyan-400 text-black font-bold py-4 px-8 rounded-xl text-center text-lg transition-colors"
             >
               Host Game (TV)
+            </a>
+            <a
+              href="#/host?mode=test"
+              className="bg-cyan-700 hover:bg-cyan-600 text-white font-bold py-4 px-8 rounded-xl text-center text-lg transition-colors"
+            >
+              Test Host (Instant)
             </a>
             <a
               href="#/join"

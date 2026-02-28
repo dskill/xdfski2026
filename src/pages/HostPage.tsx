@@ -13,7 +13,11 @@ interface PlayerInfo {
   role: string;
 }
 
-export default function HostPage() {
+interface Props {
+  testMode?: boolean;
+}
+
+export default function HostPage({ testMode = false }: Props) {
   const { send, connect, addHandler } = useWebSocket();
   const [roomId, setRoomId] = useState<string | null>(null);
   const [players, setPlayers] = useState<PlayerInfo[]>([]);
@@ -21,6 +25,8 @@ export default function HostPage() {
   const [skiState, setSkiState] = useState<SkiState | null>(null);
   const [gameOverStandings, setGameOverStandings] = useState<{ id: string; name: string; color: string; total: number; scores: number[] }[] | null>(null);
   const connectedRef = useRef(false);
+  const testStartRef = useRef(false);
+  const [hasJoined, setHasJoined] = useState(false);
 
   // Create room and connect
   useEffect(() => {
@@ -46,6 +52,7 @@ export default function HostPage() {
   useEffect(() => {
     const removers = [
       addHandler('joined', (msg) => {
+        setHasJoined(true);
         setPlayers(msg.players as PlayerInfo[]);
       }),
       addHandler('player:joined', (msg) => {
@@ -85,6 +92,19 @@ export default function HostPage() {
   const handleRestart = useCallback(() => {
     send({ type: 'game:restart' });
   }, [send]);
+
+  useEffect(() => {
+    if (!testMode || testStartRef.current || !hasJoined || !roomId) return;
+
+    send({
+      type: 'game:start',
+      mode: 'ski',
+      testMode: true,
+      testUserName: 'test',
+    });
+
+    testStartRef.current = true;
+  }, [testMode, hasJoined, roomId, send]);
 
   return (
     <div className="w-full h-full relative overflow-hidden bg-black">

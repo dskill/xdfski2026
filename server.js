@@ -1,6 +1,6 @@
 import { createServer as createHttpServer } from 'http';
 import { readFile, writeFile, mkdir } from 'fs/promises';
-import { readFileSync } from 'fs';
+import { readFileSync, existsSync, readdirSync, statSync } from 'fs';
 import { randomUUID } from 'crypto';
 import { WebSocketServer } from 'ws';
 import jwt from 'jsonwebtoken';
@@ -56,6 +56,32 @@ const SKI_YETI_SPAWN = 12000;
 const SKI_YETI_SPEED = 16;
 const SKI_YETI_SPAWN_OFFSET = 120;
 const CANVAS_HEIGHT = 1080;
+
+function getLatestGeneratedSpriteUrl() {
+  const dir = join(__dirname, 'public', 'generated');
+  if (!existsSync(dir)) return null;
+
+  try {
+    const files = readdirSync(dir);
+    let latestFile = null;
+    let latestMtime = 0;
+
+    for (const file of files) {
+      if (!file.endsWith('-sprite.png')) continue;
+      const full = join(dir, file);
+      const mtime = statSync(full).mtimeMs;
+      if (mtime > latestMtime) {
+        latestMtime = mtime;
+        latestFile = file;
+      }
+    }
+
+    return latestFile ? `/generated/${latestFile}` : null;
+  } catch (error) {
+    console.error('[SPRITE] Failed to resolve latest generated sprite:', error);
+    return null;
+  }
+}
 
 // ─── Terrain Generation (same as client) ───
 
@@ -1115,6 +1141,10 @@ wss.on('connection', (ws, req) => {
         }
 
         const gameMode = message.mode || 'ski';
+        const testMode = message.testMode === true;
+        const testUserName = typeof message.testUserName === 'string' && message.testUserName.trim()
+          ? message.testUserName.trim()
+          : 'test';
 
         // Initialize game
         room.game = {
@@ -1139,6 +1169,12 @@ wss.on('connection', (ws, req) => {
             room.game.players[pid] = player;
           }
         });
+
+        if (Object.keys(room.game.players).length === 0 && gameMode === 'ski' && testMode) {
+          const testPlayer = createPlayer(`${user.id}-test`, testUserName, 0);
+          testPlayer.spriteUrl = getLatestGeneratedSpriteUrl();
+          room.game.players[testPlayer.id] = testPlayer;
+        }
 
         if (Object.keys(room.game.players).length === 0) {
           ws.send(JSON.stringify({ type: 'error', error: 'No players have joined' }));
