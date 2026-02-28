@@ -19,7 +19,7 @@ export default function ControllerPage({ roomCode }: Props) {
   const playerIdRef = useRef<string | null>(null);
   const [playerName, setPlayerName] = useState('');
   const [spriteGenerating, setSpriteGenerating] = useState(false);
-  const [skiDistance, setSkiDistance] = useState(0);
+  const [skiScore, setSkiScore] = useState(0);
   const [skiAlive, setSkiAlive] = useState(true);
   const [skiWipeout, setSkiWipeout] = useState(0);
   const [snowballCooldown, setSnowballCooldown] = useState(0);
@@ -72,17 +72,17 @@ export default function ControllerPage({ roomCode }: Props) {
       addHandler('game:ski-start', () => {
         setStatus('playing');
         setSkiAlive(true);
-        setSkiDistance(0);
+        setSkiScore(0);
         setSkiWipeout(0);
         setSnowballCooldown(0);
       }),
       addHandler('game:ski-state', (msg) => {
-        const players = msg.players as Record<string, { alive: boolean; distance: number; wipeoutTimer: number }>;
+        const players = msg.players as Record<string, { alive: boolean; score: number; wipeoutTimer: number }>;
         const pid = playerIdRef.current;
         if (pid && players[pid]) {
           const me = players[pid];
           setSkiAlive(me.alive);
-          setSkiDistance(me.distance);
+          setSkiScore(me.score);
           setSkiWipeout(me.wipeoutTimer);
           if (!me.alive) setStatus('eliminated');
         }
@@ -93,7 +93,7 @@ export default function ControllerPage({ roomCode }: Props) {
       addHandler('game:lobby', () => {
         setStatus('waiting');
         setSkiAlive(true);
-        setSkiDistance(0);
+        setSkiScore(0);
       }),
     ];
     return () => removers.forEach(r => r());
@@ -145,81 +145,79 @@ export default function ControllerPage({ roomCode }: Props) {
   };
 
   return (
-    <div className="flex flex-col items-center justify-between h-full p-4 safe-area-inset" style={{ fontFamily: RETRO }}>
-      {/* Header */}
-      <div className="flex items-center justify-between w-full">
-        <div className="text-left flex-1">
-          <p className="text-cyan-400" style={{ fontSize: '12px' }}>{playerName}</p>
-          <p className="text-white/50" style={{ fontSize: '8px', marginTop: '4px' }}>ROOM: {roomCode}</p>
-          {spriteGenerating && (
-            <p className="text-purple-400 mt-1 animate-pulse" style={{ fontSize: '7px' }}>GENERATING SKIER...</p>
+    <div className="flex flex-col h-full safe-area-inset" style={{ fontFamily: RETRO }}>
+      {/* Compact header bar */}
+      <div className="flex items-center justify-between w-full px-3 py-2 shrink-0">
+        <div className="flex items-center gap-3">
+          <p className="text-cyan-400" style={{ fontSize: '10px' }}>{playerName}</p>
+          {(status === 'playing' || status === 'eliminated') && (
+            <p className="text-white" style={{ fontSize: '14px' }}>{skiScore} PTS</p>
           )}
         </div>
-        <button
-          onClick={handleInvite}
-          className="text-white py-2 px-3 transition-colors flex items-center gap-1.5 shrink-0"
-          style={{
-            fontSize: '8px',
-            border: '2px solid rgba(255,255,255,0.2)',
-            borderRadius: '4px',
-            background: 'rgba(255,255,255,0.05)',
-          }}
-        >
-          <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
-          </svg>
-          INVITE
-        </button>
+        <div className="flex items-center gap-2">
+          {spriteGenerating && (
+            <p className="text-purple-400 animate-pulse" style={{ fontSize: '6px' }}>GEN...</p>
+          )}
+          {skiWipeout > 0 && (
+            <p className="text-red-400 animate-pulse" style={{ fontSize: '9px' }}>WIPEOUT!</p>
+          )}
+          <button
+            onClick={handleInvite}
+            className="text-white/50 transition-colors shrink-0"
+            style={{
+              fontSize: '7px',
+              border: '2px solid rgba(255,255,255,0.15)',
+              borderRadius: '4px',
+              padding: '4px 8px',
+              background: 'rgba(255,255,255,0.03)',
+            }}
+          >
+            INVITE
+          </button>
+        </div>
       </div>
 
-      {/* Status / Game Info */}
-      <div className="text-center flex-1 flex flex-col items-center justify-center gap-2">
-        {status === 'connecting' && (
-          <p className="text-white/70 animate-pulse" style={{ fontSize: '12px' }}>CONNECTING...</p>
-        )}
-        {status === 'waiting' && (
-          <p className="text-white/70" style={{ fontSize: '10px' }}>WAITING FOR HOST...</p>
-        )}
-        {(status === 'playing' || status === 'eliminated') && (
-          <>
-            <p className="text-cyan-400" style={{ fontSize: '14px' }}>SKI RACE</p>
-            <p className="text-white" style={{ fontSize: '28px' }}>{Math.floor(skiDistance)}m</p>
-            <p className="text-white/50" style={{ fontSize: '8px' }}>DISTANCE</p>
-            {skiWipeout > 0 && (
-              <p className="text-red-400 mt-2 animate-pulse" style={{ fontSize: '12px' }}>WIPEOUT!</p>
-            )}
-          </>
-        )}
-        {status === 'eliminated' && (
-          <p className="text-red-400 mt-2" style={{ fontSize: '14px' }}>ELIMINATED</p>
-        )}
-        {status === 'game_over' && (
-          <p className="text-cyan-400" style={{ fontSize: '14px' }}>RACE OVER!</p>
-        )}
-      </div>
+      {/* Status messages for non-playing states */}
+      {(status === 'connecting' || status === 'waiting' || status === 'game_over') && (
+        <div className="flex-1 flex items-center justify-center">
+          {status === 'connecting' && (
+            <p className="text-white/70 animate-pulse" style={{ fontSize: '12px' }}>CONNECTING...</p>
+          )}
+          {status === 'waiting' && (
+            <p className="text-white/70" style={{ fontSize: '10px' }}>WAITING FOR HOST...</p>
+          )}
+          {status === 'game_over' && (
+            <p className="text-cyan-400" style={{ fontSize: '14px' }}>RACE OVER!</p>
+          )}
+        </div>
+      )}
 
-      {/* Split Input Area: Steering (60%) + Snowball (40%) */}
-      <div className="w-full flex gap-2" style={{ height: '50vh' }}>
-        {canShoot ? (
-          <>
-            <div className="h-full overflow-hidden" style={{ width: '60%' }}>
-              <AnalogPadInput onInput={handleAnalog} />
+      {/* Full-area stacked input: Movement pad with snowball overlay */}
+      {(status === 'playing' || status === 'eliminated') && (
+        <div className="flex-1 relative">
+          {canShoot ? (
+            <>
+              {/* Movement pad takes full area */}
+              <div className="absolute inset-0">
+                <AnalogPadInput onInput={handleAnalog} />
+              </div>
+              {/* Snowball throw overlaid in top-right corner */}
+              <div className="absolute top-2 right-2" style={{ width: '35%', height: '40%', zIndex: 10 }}>
+                <SnowballInput onThrow={handleSnowball} cooldownRemaining={snowballCooldown} />
+              </div>
+            </>
+          ) : (
+            <div className="flex items-center justify-center h-full">
+              {status === 'playing' && skiWipeout > 0 && (
+                <p className="text-white/30" style={{ fontSize: '10px' }}>RECOVERING...</p>
+              )}
+              {status === 'eliminated' && (
+                <p className="text-white/30" style={{ fontSize: '10px' }}>SPECTATING...</p>
+              )}
             </div>
-            <div className="h-full overflow-hidden" style={{ width: '40%' }}>
-              <SnowballInput onThrow={handleSnowball} cooldownRemaining={snowballCooldown} />
-            </div>
-          </>
-        ) : (
-          <div className="flex items-center justify-center h-full w-full">
-            {status === 'playing' && skiWipeout > 0 && (
-              <p className="text-white/30" style={{ fontSize: '10px' }}>RECOVERING...</p>
-            )}
-            {status === 'eliminated' && (
-              <p className="text-white/30" style={{ fontSize: '10px' }}>SPECTATING...</p>
-            )}
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

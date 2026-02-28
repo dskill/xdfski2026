@@ -33,6 +33,9 @@ const TOTAL_HOLES = 9;
 const COUNTDOWN_SECONDS = 10;
 const RESULTS_SECONDS = 3;
 const MAX_HOLE_SECONDS = 60;
+const HEARTBEAT_INTERVAL_MS = 15000;
+const STALE_CONNECTION_MS = 45000;
+const DISCONNECT_GRACE_MS = 5000;
 const MAX_POWER = 180;
 const GRAVITY = 0.6;
 const BOUNCE_DAMPING = 0.45;
@@ -606,11 +609,96 @@ function sendTo(roomId, participantId, message) {
 function cleanupRoom(roomId) {
   const room = rooms.get(roomId);
   if (!room) return;
-  if (room.participants.size === 0) {
+  const hasPendingDisconnects = room.pendingDisconnects && room.pendingDisconnects.size > 0;
+  if (room.participants.size === 0 && !hasPendingDisconnects) {
     if (room.gameInterval) clearInterval(room.gameInterval);
+    if (room.pendingDisconnects) {
+      room.pendingDisconnects.forEach(timeoutId => clearTimeout(timeoutId));
+      room.pendingDisconnects.clear();
+    }
     rooms.delete(roomId);
     console.log(`Room ${roomId} deleted (empty)`);
   }
+}
+
+function isConnectedRacePlayer(room, playerId) {
+  return room.participants.has(playerId) || playerId.endsWith('-test');
+}
+
+function cancelPendingDisconnect(room, playerId) {
+  if (!room.pendingDisconnects) return;
+  const pending = room.pendingDisconnects.get(playerId);
+  if (pending) {
+    clearTimeout(pending);
+    room.pendingDisconnects.delete(playerId);
+  }
+}
+
+function removePlayerFromGame(room, playerId, reason = 'drop') {
+  if (!room.game || !room.game.players[playerId]) return false;
+  delete room.game.players[playerId];
+  console.log(`[PLAYER] Removed ${playerId} from active game in room ${room.id} (${reason})`);
+  return true;
+}
+
+function scheduleDisconnectRemoval(room, user) {
+  if (!room.pendingDisconnects) room.pendingDisconnects = new Map();
+  cancelPendingDisconnect(room, user.id);
+  const timeoutId = setTimeout(() => {
+    const latestRoom = rooms.get(user.roomId);
+    if (!latestRoom) return;
+    latestRoom.pendingDisconnects?.delete(user.id);
+    if (latestRoom.participants.has(user.id)) return;
+    removePlayerFromGame(latestRoom, user.id, 'disconnect-timeout');
+    broadcastToRoom(user.roomId, { type: 'player:left', playerId: user.id, playerName: user.username });
+    cleanupRoom(user.roomId);
+  }, DISCONNECT_GRACE_MS);
+  room.pendingDisconnects.set(user.id, timeoutId);
+}
+
+function addPlayerToExistingGame(room, id, username) {
+  if (!room.game || room.game.players[id]) return null;
+  if (room.game.phase === 'game_over') return null;
+
+  const colorIdx = Object.keys(room.game.players).length;
+  const player = createPlayer(id, username, colorIdx);
+  if (room.spriteUrls && room.spriteUrls[id]) {
+    player.spriteUrl = room.spriteUrls[id];
+  }
+  room.game.players[id] = player;
+
+  if (room.game.gameMode === 'ski' && room.game.ski && room.game.phase === 'playing') {
+    const ski = room.game.ski;
+    const spread = 60;
+    player.x = (SKI_COURSE_WIDTH / 2) + (Math.random() - 0.5) * spread;
+    player.y = ski.cameraY + CANVAS_HEIGHT / 2;
+    player.vx = 0;
+    player.vy = SKI_CAMERA_SPEED;
+    player.targetVx = 0;
+    player.targetVy = SKI_CAMERA_SPEED;
+    player.alive = true;
+    player.distance = 0;
+    player.wipeoutTimer = 0;
+    player.score = 0;
+    player.trickTimer = 0;
+    player.snowballCooldown = 0;
+    if (!player.spriteUrl) {
+      player.spriteUrl = DEFAULT_SPRITE_URL;
+    }
+  } else if (room.game.level) {
+    player.ball = {
+      x: room.game.level.teeX,
+      y: room.game.level.teeY,
+      vx: 0,
+      vy: 0,
+    };
+    const playedHoles = room.game.holeNumber - 1 + (room.game.phase === 'results' ? 1 : 0);
+    for (let h = 0; h < playedHoles; h++) {
+      player.scores.push(0); // 0 = joined after hole completion
+    }
+  }
+
+  return player;
 }
 
 // ─── Game Logic ───
@@ -680,8 +768,11 @@ function gameTick(roomId) {
     const level = game.level;
     if (!level) return;
 
-    // Step physics for all non-sunk players
+    const activePlayers = Object.values(game.players).filter(p => room.participants.has(p.id));
+
+    // Step physics for all connected non-sunk players
     for (const player of Object.values(game.players)) {
+      if (!room.participants.has(player.id)) continue;
       if (player.sunk || player.atRest) continue;
 
       const result = stepBall(player.ball, level.heights, level.holeX, level.holeY, level.width);
@@ -707,6 +798,13 @@ function gameTick(roomId) {
       }
     }
 
+    // If everyone dropped, fast-forward this hole so race flow stays alive.
+    if (game.phase === 'playing' && activePlayers.length === 0) {
+      game.firstSunkTime = Date.now() - (COUNTDOWN_SECONDS * 1000);
+      game.phase = 'countdown';
+      game.countdown = 0;
+    }
+
     // Max hole timer: if nobody has sunk and time is up, force countdown (already expired)
     if (game.phase === 'playing' && !game.firstSunkTime) {
       const holeElapsed = (Date.now() - game.holeStartTime) / 1000;
@@ -724,8 +822,8 @@ function gameTick(roomId) {
       game.countdown = Math.max(0, Math.ceil(COUNTDOWN_SECONDS - elapsed));
 
       // Check if all players sunk or countdown expired (only consider connected players)
-      const activePlayers = Object.values(game.players).filter(p => room.participants.has(p.id));
-      const allSunk = activePlayers.length === 0 || activePlayers.every(p => p.sunk);
+      const stillActivePlayers = Object.values(game.players).filter(p => room.participants.has(p.id));
+      const allSunk = stillActivePlayers.length === 0 || stillActivePlayers.every(p => p.sunk);
       if (allSunk || game.countdown <= 0) {
         // Record scores
         for (const player of Object.values(game.players)) {
@@ -750,6 +848,7 @@ function gameTick(roomId) {
     if (game.phase === 'playing' || game.phase === 'countdown') {
       const playerStates = {};
       for (const [id, player] of Object.entries(game.players)) {
+        if (!room.participants.has(id)) continue;
         playerStates[id] = {
           id: player.id,
           name: player.name,
@@ -888,6 +987,7 @@ function skiTick(roomId) {
 
   // Step physics for each player
   for (const player of Object.values(game.players)) {
+    if (!isConnectedRacePlayer(room, player.id)) continue;
     if (!player.alive) continue;
 
     // Tick down timers
@@ -938,6 +1038,7 @@ function skiTick(roomId) {
   // Collision detection
   const collisionRange = CANVAS_HEIGHT * 1.5;
   for (const player of Object.values(game.players)) {
+    if (!isConnectedRacePlayer(room, player.id)) continue;
     if (!player.alive || player.wipeoutTimer > 0) continue;
 
     for (const obs of ski.obstacles) {
@@ -989,6 +1090,7 @@ function skiTick(roomId) {
     // Check collision vs all players (skip owner and wiped-out players)
     let hit = false;
     for (const player of Object.values(game.players)) {
+      if (!isConnectedRacePlayer(room, player.id)) continue;
       if (!player.alive || player.id === sb.ownerId) continue;
       if (player.wipeoutTimer > 0) continue;
 
@@ -1028,7 +1130,9 @@ function skiTick(roomId) {
   }
 
   if (ski.yeti) {
-    const aliveNow = Object.values(game.players).filter(p => p.alive && p.wipeoutTimer === 0);
+    const aliveNow = Object.values(game.players).filter(
+      p => isConnectedRacePlayer(room, p.id) && p.alive && p.wipeoutTimer === 0
+    );
 
     if (ski.yetiState === 'chasing' && aliveNow.length > 0) {
       // Find nearest player
@@ -1055,9 +1159,9 @@ function skiTick(roomId) {
           p.wipeoutTimer = SKI_WIPEOUT_TICKS;
           p.vx = 0;
           p.vy = SKI_CAMERA_SPEED;
-          p.score = Math.max(0, p.score - SKI_CRASH_PENALTY);
+          p.score = Math.max(0, p.score - SKI_CRASH_PENALTY * 5); // yeti hit = 5x penalty
           ski.yetiState = 'fleeing';
-          console.log(`[SKI] Yeti knocked over ${p.name}!`);
+          console.log(`[SKI] Yeti knocked over ${p.name}! (-${SKI_CRASH_PENALTY * 5} pts)`);
           break;
         }
       }
@@ -1091,6 +1195,7 @@ function skiTick(roomId) {
 
   const playerStates = {};
   for (const [id, player] of Object.entries(game.players)) {
+    if (!isConnectedRacePlayer(room, id)) continue;
     playerStates[id] = {
       id: player.id,
       x: player.x,
@@ -1123,6 +1228,7 @@ function endSkiGame(room) {
   room.game.phase = 'game_over';
 
   const standings = Object.values(room.game.players)
+    .filter(p => isConnectedRacePlayer(room, p.id))
     .map(p => ({ id: p.id, name: p.name, color: p.color, score: p.score }))
     .sort((a, b) => b.score - a.score); // higher score = better
 
@@ -1157,9 +1263,16 @@ wss.on('connection', (ws, req) => {
   let heartbeatInterval = null;
 
   function startHeartbeat() {
+    ws.lastPongAt = Date.now();
     heartbeatInterval = setInterval(() => {
-      if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'ping' }));
-    }, 30000);
+      if (ws.readyState !== ws.OPEN) return;
+      if (Date.now() - (ws.lastPongAt || 0) > STALE_CONNECTION_MS) {
+        console.log(`[HEARTBEAT] Closing stale socket for ${ws.username || 'unknown user'}`);
+        ws.terminate();
+        return;
+      }
+      ws.send(JSON.stringify({ type: 'ping' }));
+    }, HEARTBEAT_INTERVAL_MS);
   }
 
   ws.on('message', (data) => {
@@ -1173,7 +1286,10 @@ wss.on('connection', (ws, req) => {
       console.log(`[MSG] ${user?.username || '?'}: ${type}`);
     }
 
-    if (type === 'pong') return;
+    if (type === 'pong') {
+      ws.lastPongAt = Date.now();
+      return;
+    }
 
     // ── Join ──
     if (type === 'join') {
@@ -1190,6 +1306,7 @@ wss.on('connection', (ws, req) => {
         rooms.set(roomId, {
           id: roomId,
           participants: new Map(),
+          pendingDisconnects: new Map(),
           spriteUrls: {},  // stored at room level so they survive game start
           game: null,
         });
@@ -1203,52 +1320,31 @@ wss.on('connection', (ws, req) => {
         return;
       }
 
+      cancelPendingDisconnect(room, id);
+
       ws.playerId = id;
       ws.username = username;
       ws.roomId = roomId;
       ws.role = role;
+
+      const prior = room.participants.get(id);
+      if (prior && prior !== ws) {
+        try { prior.close(4000, 'Replaced by newer connection'); } catch {}
+      }
       room.participants.set(id, ws);
 
       // If game exists, add player to it (or re-add on reconnect)
-      if (room.game && !room.game.players[id] && role !== 'host') {
-        const colorIdx = Object.keys(room.game.players).length;
-        const player = createPlayer(id, username, colorIdx);
-        if (room.spriteUrls && room.spriteUrls[id]) {
-          player.spriteUrl = room.spriteUrls[id];
-        }
-        room.game.players[id] = player;
+      let joinedAsNewRacer = false;
+      if (room.game && role !== 'host') {
+        const player = addPlayerToExistingGame(room, id, username);
+        joinedAsNewRacer = !!player;
+      }
 
-        if (room.game.gameMode === 'ski' && room.game.ski) {
-          // Mid-game ski join: initialize ski-specific fields
-          const ski = room.game.ski;
-          const spread = 60;
-          player.x = (SKI_COURSE_WIDTH / 2) + (Math.random() - 0.5) * spread;
-          player.y = ski.cameraY + CANVAS_HEIGHT / 2;
-          player.vx = 0;
-          player.vy = SKI_CAMERA_SPEED;
-          player.targetVx = 0;
-          player.targetVy = SKI_CAMERA_SPEED;
-          player.alive = true;
-          player.distance = 0;
-          player.wipeoutTimer = 0;
-          player.score = 0;
-          player.trickTimer = 0;
-          if (!player.spriteUrl) {
-            player.spriteUrl = DEFAULT_SPRITE_URL;
-          }
-          // Send ski-start to this player so they know the game is running
-          ws.send(JSON.stringify({ type: 'game:ski-start', courseWidth: SKI_COURSE_WIDTH }));
+      if (room.game && room.game.gameMode === 'ski' && room.game.phase === 'playing') {
+        // Mid-game ski join/rejoin: ensure controller switches into active race mode.
+        ws.send(JSON.stringify({ type: 'game:ski-start', courseWidth: SKI_COURSE_WIDTH }));
+        if (joinedAsNewRacer) {
           console.log(`[SKI] ${username} joined mid-game with 0 points`);
-        } else if (room.game.level) {
-          room.game.players[id].ball = {
-            x: room.game.level.teeX,
-            y: room.game.level.teeY,
-            vx: 0, vy: 0,
-          };
-          // Backfill scores for holes already played
-          for (let h = 1; h < room.game.holeNumber; h++) {
-            room.game.players[id].scores.push(0); // 0 = didn't play
-          }
         }
       }
 
@@ -1516,16 +1612,16 @@ wss.on('connection', (ws, req) => {
     if (!user) return;
     const room = rooms.get(user.roomId);
     if (!room) return;
-    room.participants.delete(user.id);
-    // Mark disconnected player as sunk so they don't block progression
-    if (room.game && room.game.players[user.id]) {
-      const player = room.game.players[user.id];
-      player.sunk = true;
-      player.atRest = true;
-      console.log(`[DISCONNECT] ${user.username} marked as sunk in room ${user.roomId}`);
+
+    // Ignore stale close events from replaced sockets.
+    const currentWs = room.participants.get(user.id);
+    if (currentWs && currentWs !== ws) {
+      return;
     }
-    broadcastToRoom(user.roomId, { type: 'player:left', playerId: user.id, playerName: user.username });
-    console.log(`${user.username} left room ${user.roomId}`);
+
+    room.participants.delete(user.id);
+    scheduleDisconnectRemoval(room, user);
+    console.log(`${user.username} disconnected from room ${user.roomId}; waiting ${DISCONNECT_GRACE_MS}ms before removal`);
     cleanupRoom(user.roomId);
   });
 
