@@ -967,7 +967,7 @@ function generateObstacleBand(ski, y) {
     } else if (roll < 0.40) {
       type = 'rock'; w = 25; h = 25;
     } else if (roll < 0.55) {
-      type = 'food'; w = 50; h = 50;
+      type = 'food'; w = 90; h = 90;
       subtype = FOOD_TYPES[Math.floor(rng() * FOOD_TYPES.length)];
     } else {
       type = 'jump'; w = 140; h = 140;
@@ -1055,8 +1055,10 @@ function skiTick(roomId) {
     for (const obs of ski.obstacles) {
       if (Math.abs(obs.y - player.y) > collisionRange) continue;
 
-      const pw = 15, ph = 15;
-      const px = player.x - pw / 2, py = player.y - ph / 2;
+      // Player hitbox matches rendered sprite bounding box (64px * SKIER_SCALE 0.26 ≈ 17px)
+      // Sprite is drawn bottom-center anchored, so hitbox extends upward from feet
+      const pw = 20, ph = 20;
+      const px = player.x - pw / 2, py = player.y - ph;
       const ox = obs.x - obs.w / 2, oy = obs.y - obs.h / 2;
 
       if (px < ox + obs.w && px + pw > ox && py < oy + obs.h && py + ph > oy) {
@@ -1086,6 +1088,35 @@ function skiTick(roomId) {
 
   // Prune obstacles far behind camera
   ski.obstacles = ski.obstacles.filter(o => o.y > ski.cameraY - 200);
+
+  // ── Player-player collision (bounce off each other) ──
+  const activePlayers = Object.values(game.players).filter(
+    p => isConnectedRacePlayer(room, p.id) && p.alive && p.wipeoutTimer <= 0
+  );
+  for (let i = 0; i < activePlayers.length; i++) {
+    for (let j = i + 1; j < activePlayers.length; j++) {
+      const a = activePlayers[i];
+      const b = activePlayers[j];
+      const dx = a.x - b.x;
+      const dy = a.y - b.y;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      const minDist = 20; // player collision radius (matches sprite size)
+      if (dist < minDist && dist > 0) {
+        // Push apart along collision normal
+        const nx = dx / dist;
+        const ny = dy / dist;
+        const overlap = minDist - dist;
+        a.x += nx * overlap * 0.5;
+        a.y += ny * overlap * 0.5;
+        b.x -= nx * overlap * 0.5;
+        b.y -= ny * overlap * 0.5;
+        // Bounce velocities
+        const bounceForce = 8;
+        a.vx += nx * bounceForce;
+        b.vx -= nx * bounceForce;
+      }
+    }
+  }
 
   // ── Snowball physics ──
   for (let i = ski.snowballs.length - 1; i >= 0; i--) {
@@ -1635,6 +1666,22 @@ wss.on('connection', (ws, req) => {
           playerId: user.id,
           spriteUrl: message.spriteUrl,
         });
+        break;
+      }
+
+      // ── Player explicitly leaves ──
+      case 'player:leave': {
+        if (!user || !room) break;
+        // Cancel any pending disconnect timer
+        cancelPendingDisconnect(room, user.id);
+        // Remove from game immediately
+        removePlayerFromGame(room, user.id, 'leave');
+        // Remove from participants
+        room.participants.delete(user.id);
+        // Broadcast to host
+        broadcastToRoom(room.id, { type: 'player:left', playerId: user.id, playerName: user.username });
+        console.log(`${user.username} left room ${user.roomId} voluntarily`);
+        cleanupRoom(user.roomId);
         break;
       }
 

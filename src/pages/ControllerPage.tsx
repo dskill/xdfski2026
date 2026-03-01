@@ -117,6 +117,7 @@ export default function ControllerPage({ roomCode }: Props) {
   }, [send]);
 
   const handleLeave = () => {
+    send({ type: 'player:leave' });
     window.location.hash = `/join/${roomCode}`;
   };
 
