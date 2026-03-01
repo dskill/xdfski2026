@@ -15,8 +15,6 @@ export interface SkiPlayer {
   name: string;
   color: string;
   spriteUrl: string | null;
-  aimDx: number;
-  aimDy: number;
 }
 
 export interface SkiObstacle {
@@ -28,16 +26,9 @@ export interface SkiObstacle {
   subtype?: string;
 }
 
-export interface SkiSnowball {
-  x: number;
-  y: number;
-  ownerId: string;
-}
-
 export interface SkiState {
   players: Record<string, SkiPlayer>;
   obstacles: SkiObstacle[];
-  snowballs: SkiSnowball[];
   yeti: { x: number; y: number } | null;
   cameraY: number;
   timeRemaining: number;
@@ -100,9 +91,6 @@ function updateAndDrawParticles(ctx: CanvasRenderingContext2D) {
 const prevTrick: Record<string, number> = {};
 const prevWipeout: Record<string, number> = {};
 const prevScore: Record<string, number> = {};
-
-// Track previous snowball positions for impact particles
-let prevSnowballCount = 0;
 
 // Retro font
 const RETRO_FONT = "'Press Start 2P', monospace";
@@ -170,7 +158,6 @@ export function setDebugHitboxes(v: boolean) { debugHitboxes = v; }
 // Must match server constants
 const SKI_PLAYER_HB_W = 80;
 const SKI_PLAYER_HB_H = 100;
-const SKI_SNOWBALL_RADIUS = 15;
 const SKI_PLAYER_BOUNCE_DIST = SKI_PLAYER_HB_W + 10;
 
 export function renderSkiFrame(
@@ -195,7 +182,7 @@ export function renderSkiFrame(
     return;
   }
 
-  const { players, obstacles, snowballs, yeti, cameraY, timeRemaining } = state;
+  const { players, obstacles, yeti, cameraY, timeRemaining } = state;
 
   // ── Snow background ──
   const grad = ctx.createLinearGradient(0, 0, 0, h);
@@ -236,54 +223,11 @@ export function renderSkiFrame(
     }
   }
 
-  // ── Snowballs ──
-  const currentSnowballCount = snowballs ? snowballs.length : 0;
-  if (snowballs) {
-    for (const sb of snowballs) {
-      const sbScreenX = sb.x;
-      const sbScreenY = sb.y - cameraY;
-      if (sbScreenY < -30 || sbScreenY > h + 30) continue;
-
-      // Drop shadow on ground
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
-      ctx.beginPath();
-      ctx.ellipse(sbScreenX + 3, sbScreenY + 10, 9, 4, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Black outline
-      ctx.fillStyle = '#000000';
-      ctx.beginPath();
-      ctx.arc(sbScreenX, sbScreenY, 9, 0, Math.PI * 2);
-      ctx.fill();
-
-      // White snowball
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.arc(sbScreenX, sbScreenY, 7, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Highlight
-      ctx.fillStyle = 'rgba(200, 230, 255, 0.8)';
-      ctx.beginPath();
-      ctx.arc(sbScreenX - 2, sbScreenY - 2, 3, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-  // Detect snowball impacts: if count dropped AND a player just got wiped out, spawn snow particles
-  if (currentSnowballCount < prevSnowballCount) {
-    for (const player of Object.values(players)) {
-      const pw = prevWipeout[player.id] ?? 0;
-      if (player.wipeoutTimer > 0 && pw === 0) {
-        const screenX = player.x;
-        const screenY = player.y - cameraY;
-        spawnParticles(screenX, screenY, ['#FFFFFF', '#D0E8F0', '#B0D0E8', '#87CEEB'], 15);
-      }
-    }
-  }
-  prevSnowballCount = currentSnowballCount;
-
   // ── Players ──
   const playerList = Object.values(players);
+  const scoreLeaderId = playerList.length > 0
+    ? [...playerList].sort((a, b) => b.score - a.score)[0].id
+    : null;
   for (const player of playerList) {
     const screenX = player.x;
     const screenY = player.y - cameraY;
@@ -326,10 +270,8 @@ export function renderSkiFrame(
     } else {
       drawSkier(ctx, screenX, screenY, player);
     }
-
-    // ── Aim arrow ──
-    if ((player.aimDx !== 0 || player.aimDy !== 0) && player.alive && player.wipeoutTimer === 0) {
-      drawAimArrow(ctx, screenX, screenY, player.aimDx, player.aimDy, player.color);
+    if (player.id === scoreLeaderId) {
+      drawCrown(ctx, screenX, screenY - 58);
     }
 
   }
@@ -376,13 +318,6 @@ export function renderSkiFrame(
       const px = sx - SKI_PLAYER_HB_W / 2, py = sy - SKI_PLAYER_HB_H;
       ctx.strokeStyle = 'rgba(0,255,255,0.9)';
       ctx.strokeRect(px, py, SKI_PLAYER_HB_W, SKI_PLAYER_HB_H);
-      // Snowball hit box (yellow, expanded by snowball radius)
-      const sbw = SKI_PLAYER_HB_W + SKI_SNOWBALL_RADIUS * 2;
-      const sbh = SKI_PLAYER_HB_H + SKI_SNOWBALL_RADIUS * 2;
-      ctx.strokeStyle = 'rgba(255,255,0,0.5)';
-      ctx.setLineDash([4, 4]);
-      ctx.strokeRect(sx - sbw / 2, sy - sbh + SKI_SNOWBALL_RADIUS, sbw, sbh);
-      ctx.setLineDash([]);
       // Player-player bounce radius (magenta circle)
       ctx.strokeStyle = 'rgba(255,0,255,0.4)';
       ctx.beginPath();
@@ -390,29 +325,16 @@ export function renderSkiFrame(
       ctx.stroke();
     }
 
-    // Snowball positions
-    if (snowballs) {
-      for (const sb of snowballs) {
-        const sx = sb.x;
-        const sy = sb.y - cameraY;
-        ctx.strokeStyle = 'rgba(255,165,0,0.8)';
-        ctx.beginPath();
-        ctx.arc(sx, sy, SKI_SNOWBALL_RADIUS, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    }
-
     // Legend
     ctx.fillStyle = 'rgba(0,0,0,0.7)';
-    ctx.fillRect(8, h - 120, 260, 112);
+    ctx.fillRect(8, h - 96, 260, 88);
     ctx.font = '12px monospace';
     ctx.textAlign = 'left';
     ctx.fillStyle = 'cyan'; ctx.fillText('--- Player hitbox (obstacle)', 16, h - 100);
-    ctx.fillStyle = 'yellow'; ctx.fillText('- - Snowball hit zone', 16, h - 82);
-    ctx.fillStyle = 'magenta'; ctx.fillText('( ) Bounce radius', 16, h - 64);
-    ctx.fillStyle = 'red'; ctx.fillText('--- Obstacle (tree/rock)', 16, h - 46);
-    ctx.fillStyle = 'lime'; ctx.fillText('--- Food pickup', 16, h - 28);
-    ctx.fillStyle = '#4af'; ctx.fillText('--- Jump', 16, h - 10);
+    ctx.fillStyle = 'magenta'; ctx.fillText('( ) Bump radius', 16, h - 82);
+    ctx.fillStyle = 'red'; ctx.fillText('--- Obstacle (tree/rock)', 16, h - 64);
+    ctx.fillStyle = 'lime'; ctx.fillText('--- Food pickup', 16, h - 46);
+    ctx.fillStyle = '#4af'; ctx.fillText('--- Jump', 16, h - 28);
   }
 
   // ── HUD ──
@@ -586,59 +508,28 @@ function drawFood(ctx: CanvasRenderingContext2D, x: number, y: number, subtype: 
   ctx.fillText('+' + 150, x, y - 18 * s);
 }
 
-function drawAimArrow(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  aimDx: number,
-  aimDy: number,
-  color: string,
-) {
-  const arrowLen = 80;
-  const headLen = 18;
-  const endX = x + aimDx * arrowLen;
-  const endY = y + aimDy * arrowLen;
-  const angle = Math.atan2(aimDy, aimDx);
-
+function drawCrown(ctx: CanvasRenderingContext2D, x: number, y: number) {
   ctx.save();
-
-  // Arrow shaft — black outline then colored fill
-  ctx.strokeStyle = '#000';
-  ctx.lineWidth = 6;
+  ctx.translate(x, y);
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
   ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.lineTo(endX, endY);
-  ctx.stroke();
-
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.lineTo(endX, endY);
-  ctx.stroke();
-
-  // Arrowhead
-  const a1x = endX - headLen * Math.cos(angle - 0.45);
-  const a1y = endY - headLen * Math.sin(angle - 0.45);
-  const a2x = endX - headLen * Math.cos(angle + 0.45);
-  const a2y = endY - headLen * Math.sin(angle + 0.45);
-
-  ctx.fillStyle = '#000';
-  ctx.beginPath();
-  ctx.moveTo(endX + Math.cos(angle) * 3, endY + Math.sin(angle) * 3);
-  ctx.lineTo(a1x - Math.cos(angle + Math.PI / 2) * 2, a1y - Math.sin(angle + Math.PI / 2) * 2);
-  ctx.lineTo(a2x + Math.cos(angle + Math.PI / 2) * 2, a2y + Math.sin(angle + Math.PI / 2) * 2);
-  ctx.closePath();
+  ctx.ellipse(0, 10, 13, 4, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = color;
+  ctx.fillStyle = '#facc15';
+  ctx.strokeStyle = '#b45309';
+  ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(endX, endY);
-  ctx.lineTo(a1x, a1y);
-  ctx.lineTo(a2x, a2y);
+  ctx.moveTo(-16, 8);
+  ctx.lineTo(-12, -6);
+  ctx.lineTo(-4, 3);
+  ctx.lineTo(0, -10);
+  ctx.lineTo(4, 3);
+  ctx.lineTo(12, -6);
+  ctx.lineTo(16, 8);
   ctx.closePath();
   ctx.fill();
-
+  ctx.stroke();
   ctx.restore();
 }
 

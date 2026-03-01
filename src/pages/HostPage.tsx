@@ -5,8 +5,7 @@ import LobbyOverlay from '../components/host/LobbyOverlay';
 import ScoreboardOverlay from '../components/host/ScoreboardOverlay';
 import JoinQRBadge from '../components/host/JoinQRBadge';
 import AnalogPadInput from '../components/controller/AnalogPadInput';
-import SnowballInput from '../components/controller/SnowballInput';
-import { startMusic, playJumpSound, playCrashSound, playThrowSound, playFoodPickupSound, playSnowballHitSound } from '../audio/music';
+import { startMusic, playJumpSound, playCrashSound, playFoodPickupSound, playSnowballHitSound } from '../audio/music';
 import type { SkiState } from '../rendering/skiRenderer';
 
 interface PlayerInfo {
@@ -32,7 +31,6 @@ export default function HostPage({ testMode = false }: Props) {
   const keyStateRef = useRef({ up: false, down: false, left: false, right: false });
   const testInputInterval = useRef<ReturnType<typeof setInterval> | null>(null);
   const prevPlayersRef = useRef<Record<string, { wipeoutTimer: number; trickTimer: number; score: number }>>({});
-  const prevSnowballCountRef = useRef(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const [levelMeta, setLevelMeta] = useState({ levelNumber: 1, totalLevels: 3 });
@@ -110,12 +108,6 @@ export default function HostPage({ testMode = false }: Props) {
         prevPlayersRef.current = Object.fromEntries(
           Object.entries(players).map(([id, p]) => [id, { wipeoutTimer: p.wipeoutTimer, trickTimer: p.trickTimer, score: p.score }])
         );
-        // Detect snowball throw sound (new snowball appeared)
-        const snowballs = (msg as any).snowballs as any[] || [];
-        if (snowballs.length > prevSnowballCountRef.current) {
-          playThrowSound();
-        }
-        prevSnowballCountRef.current = snowballs.length;
         setLevelMeta(prev => ({
           levelNumber: (msg as any).levelNumber || prev.levelNumber,
           totalLevels: (msg as any).totalLevels || prev.totalLevels,
@@ -175,10 +167,6 @@ export default function HostPage({ testMode = false }: Props) {
 
   const handleTestAnalog = useCallback((dx: number, dy: number, _magnitude: number) => {
     send({ type: 'game:ski-input', dx, dy });
-  }, [send]);
-
-  const handleTestSnowball = useCallback((dx: number, dy: number) => {
-    send({ type: 'game:ski-snowball', dx, dy, power: 1 });
   }, [send]);
 
   useEffect(() => {
@@ -257,10 +245,6 @@ export default function HostPage({ testMode = false }: Props) {
           keyStateRef.current.down = true;
           startLoop();
         }
-      } else if (event.key === ' ') {
-        // Spacebar: throw snowball forward (upward in game coords)
-        event.preventDefault();
-        send({ type: 'game:ski-snowball', dx: 0, dy: -1, power: 1 });
       }
     };
 
@@ -382,9 +366,6 @@ export default function HostPage({ testMode = false }: Props) {
         <div className="absolute bottom-4 left-4 flex gap-2">
           <div className="w-48 h-48 bg-black/30 rounded-2xl backdrop-blur-sm">
             <AnalogPadInput onInput={handleTestAnalog} />
-          </div>
-          <div className="w-36 h-48 bg-black/30 rounded-2xl backdrop-blur-sm">
-            <SnowballInput onThrow={handleTestSnowball} />
           </div>
         </div>
       )}

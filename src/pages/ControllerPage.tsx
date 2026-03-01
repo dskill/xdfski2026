@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useWebSocket } from '../network/useWebSocket';
 import AnalogPadInput from '../components/controller/AnalogPadInput';
-import SnowballInput from '../components/controller/SnowballInput';
 import { generateSprite } from '../sprites/api';
 
 const RETRO = "'Press Start 2P', monospace";
@@ -16,7 +15,7 @@ interface UpgradeOption {
   rarity: 'common' | 'uncommon' | 'rare';
   description: string;
   isUnlocked: boolean;
-  unlockScore: number;
+  cost?: number;
 }
 
 interface ActiveUpgrade {
@@ -197,14 +196,6 @@ export default function ControllerPage({ roomCode }: Props) {
     send({ type: 'game:ski-input', dx, dy });
   }, [send]);
 
-  const handleSnowball = useCallback((dx: number, dy: number) => {
-    send({ type: 'game:ski-snowball', dx, dy, power: 1 });
-  }, [send]);
-
-  const handleAim = useCallback((dx: number, dy: number) => {
-    send({ type: 'game:ski-aim', dx, dy });
-  }, [send]);
-
   const handleUpgradePick = useCallback((upgradeId: string) => {
     if (pickedUpgradeId) return;
     setPickedUpgradeId(upgradeId);
@@ -304,21 +295,23 @@ export default function ControllerPage({ roomCode }: Props) {
           )}
           {status === 'waiting' && (
             <div className="flex flex-col items-center gap-3">
-              <p className="text-white/70" style={{ fontSize: '10px' }}>{isCaptain ? 'YOU CAN START THE RACE' : 'TRY STARTING THE RACE'}</p>
-              <button
-                onClick={handleStartFromPhone}
-                style={{
-                  fontFamily: RETRO,
-                  fontSize: '10px',
-                  padding: '10px 16px',
-                  borderRadius: '4px',
-                  border: '2px solid #22d3ee',
-                  background: '#06b6d4',
-                  color: '#04121a',
-                }}
-              >
-                START RACE
-              </button>
+              <p className="text-white/70" style={{ fontSize: '10px' }}>{isCaptain ? 'YOU CAN START THE RACE' : 'WAITING FOR LEAD PLAYER...'}</p>
+              {isCaptain && (
+                <button
+                  onClick={handleStartFromPhone}
+                  style={{
+                    fontFamily: RETRO,
+                    fontSize: '10px',
+                    padding: '10px 16px',
+                    borderRadius: '4px',
+                    border: '2px solid #22d3ee',
+                    background: '#06b6d4',
+                    color: '#04121a',
+                  }}
+                >
+                  START RACE
+                </button>
+              )}
             </div>
           )}
           {status === 'game_over' && (
@@ -355,20 +348,22 @@ export default function ControllerPage({ roomCode }: Props) {
                   </div>
                 </div>
               )}
-              <button
-                onClick={handleRestartFromPhone}
-                style={{
-                  fontFamily: RETRO,
-                  fontSize: '10px',
-                  padding: '10px 16px',
-                  borderRadius: '4px',
-                  border: '2px solid #22d3ee',
-                  background: '#06b6d4',
-                  color: '#04121a',
-                }}
-              >
-                PLAY AGAIN
-              </button>
+              {isCaptain && (
+                <button
+                  onClick={handleRestartFromPhone}
+                  style={{
+                    fontFamily: RETRO,
+                    fontSize: '10px',
+                    padding: '10px 16px',
+                    borderRadius: '4px',
+                    border: '2px solid #22d3ee',
+                    background: '#06b6d4',
+                    color: '#04121a',
+                  }}
+                >
+                  PLAY AGAIN
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -428,7 +423,7 @@ export default function ControllerPage({ roomCode }: Props) {
                   <p style={{ fontSize: '7px', color: 'rgba(255,255,255,0.72)', marginTop: '4px' }}>{option.description}</p>
                   {!option.isUnlocked && (
                     <p style={{ fontSize: '7px', color: 'rgba(255,255,255,0.45)', marginTop: '4px' }}>
-                      Unlock requirement: {option.unlockScore} score
+                      Cost: {option.cost || 0} points
                     </p>
                   )}
                 </button>
@@ -481,11 +476,8 @@ export default function ControllerPage({ roomCode }: Props) {
             </div>
           )}
           <div className="flex items-center justify-center gap-2 w-full">
-          <div style={{ width: '45vmin', height: '45vmin', maxWidth: '280px', maxHeight: '280px' }}>
+          <div style={{ width: '70vmin', height: '70vmin', maxWidth: '360px', maxHeight: '360px' }}>
             <AnalogPadInput onInput={handleAnalog} />
-          </div>
-          <div style={{ width: '45vmin', height: '45vmin', maxWidth: '280px', maxHeight: '280px' }}>
-            <SnowballInput onThrow={handleSnowball} onAim={handleAim} />
           </div>
           </div>
         </div>

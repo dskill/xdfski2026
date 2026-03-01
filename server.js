@@ -53,7 +53,7 @@ const HOLE_RADIUS = 16;
 
 // ─── Ski Mode Constants ───
 const SKI_CAMERA_SPEED = 18;         // constant downhill camera scroll per tick (2.25x)
-const SKI_MAX_LATERAL_SPEED = 35;    // max left/right speed from full analog tilt (2.5x)
+const SKI_MAX_LATERAL_SPEED = 42;    // higher default lateral control
 const SKI_SPEED_VARIANCE = 10;       // how much faster/slower than camera player can go (2.5x)
 const SKI_LERP = 0.7;               // smoothing factor — near-instant response (2x)
 const SKI_WIPEOUT_TICKS = 25;
@@ -65,11 +65,7 @@ const SKI_YETI_SPAWN_OFFSET = 120;
 const SKI_CRASH_PENALTY = 50;        // points lost per crash
 const SKI_TRICK_TICKS = 30;          // duration of trick animation after jump
 const SKI_TRICK_POINTS = 100;        // points earned per trick
-const SKI_SNOWBALL_SPEED = 40;       // snowball travel speed per tick (2.2x)
-const SKI_SNOWBALL_LIFETIME = 90;    // 3 seconds at 30 ticks/sec
-const SKI_SNOWBALL_COOLDOWN = 60;    // 2 seconds at 30 ticks/sec
-const SKI_SNOWBALL_RADIUS = 15;      // collision radius
-const SKI_SNOWBALL_HIT_POINTS = 75;  // points awarded to thrower on hit
+const SKI_BUMP_HIT_POINTS = 75;      // points awarded for a rear bump wipeout
 const SKI_FOOD_POINTS = 150;         // points for collecting food
 const SKI_LEVEL_COUNT = Math.max(1, envInt('SKI_LEVEL_COUNT', 3));
 const SKI_LEVEL_DURATION_TICKS = Math.max(5 * 30, envInt('SKI_LEVEL_SECONDS', 20) * 30);
@@ -90,14 +86,6 @@ const UPGRADE_RARITY_WEIGHT = {
 
 const ROGUE_UPGRADES = [
   {
-    id: 'edge-control',
-    name: 'Edge Control',
-    rarity: 'common',
-    cost: 500,
-    description: 'Sharper turns. +20% lateral control.',
-    effects: { lateralPct: 0.2 },
-  },
-  {
     id: 'powder-thrusters',
     name: 'Powder Thrusters',
     rarity: 'common',
@@ -106,12 +94,12 @@ const ROGUE_UPGRADES = [
     effects: { variancePct: 0.18 },
   },
   {
-    id: 'quick-pack',
-    name: 'Quick Pack',
+    id: 'pizza-plow',
+    name: 'Pizza Plow',
     rarity: 'common',
     cost: 800,
-    description: 'Throw more often. -25% snowball cooldown.',
-    effects: { snowballCooldownPct: -0.25 },
+    description: 'Faster braking response while carving uphill.',
+    effects: { brakePct: 0.5 },
   },
   {
     id: 'trick-fever',
@@ -120,6 +108,14 @@ const ROGUE_UPGRADES = [
     cost: 1100,
     description: 'Jumps get juiced. +50% trick points.',
     effects: { trickPointsPct: 0.5 },
+  },
+  {
+    id: 'super-jump',
+    name: 'Super Jump',
+    rarity: 'uncommon',
+    cost: 1250,
+    description: 'Stay airborne twice as long on jumps.',
+    effects: { trickDurationPct: 1.0 },
   },
   {
     id: 'snack-magnet',
@@ -1181,9 +1177,6 @@ function addPlayerToExistingGame(room, id, username) {
     player.wipeoutTimer = 0;
     player.score = 0;
     player.trickTimer = 0;
-    player.snowballCooldown = 0;
-    player.aimDx = 0;
-    player.aimDy = 0;
     player.levelScore = 0;
     player.roguePickSubmitted = false;
     if (!player.spriteUrl) {
@@ -1241,8 +1234,9 @@ function getDefaultRogueMods() {
   return {
     lateralMultiplier: 1,
     speedVarianceMultiplier: 1,
-    snowballCooldownMultiplier: 1,
+    brakeMultiplier: 1,
     trickPointsMultiplier: 1,
+    trickDurationMultiplier: 1,
     foodPointsMultiplier: 1,
     crashPenaltyMultiplier: 1,
     wipeoutMultiplier: 1,
@@ -1263,8 +1257,9 @@ function recalcPlayerRogueMods(player) {
     const e = def.effects || {};
     if (e.lateralPct) mods.lateralMultiplier += e.lateralPct * count;
     if (e.variancePct) mods.speedVarianceMultiplier += e.variancePct * count;
-    if (e.snowballCooldownPct) mods.snowballCooldownMultiplier += e.snowballCooldownPct * count;
+    if (e.brakePct) mods.brakeMultiplier += e.brakePct * count;
     if (e.trickPointsPct) mods.trickPointsMultiplier += e.trickPointsPct * count;
+    if (e.trickDurationPct) mods.trickDurationMultiplier += e.trickDurationPct * count;
     if (e.foodPointsPct) mods.foodPointsMultiplier += e.foodPointsPct * count;
     if (e.crashPenaltyPct) mods.crashPenaltyMultiplier += e.crashPenaltyPct * count;
     if (e.wipeoutPct) mods.wipeoutMultiplier += e.wipeoutPct * count;
@@ -1273,7 +1268,6 @@ function recalcPlayerRogueMods(player) {
     if (e.yetiShieldCharges) mods.yetiShieldCharges += e.yetiShieldCharges * count;
   }
 
-  mods.snowballCooldownMultiplier = Math.max(0.25, mods.snowballCooldownMultiplier);
   mods.crashPenaltyMultiplier = Math.max(0.2, mods.crashPenaltyMultiplier);
   mods.wipeoutMultiplier = Math.max(0.25, mods.wipeoutMultiplier);
   mods.lateralMultiplier = Math.max(0.5, mods.lateralMultiplier);
@@ -1282,6 +1276,8 @@ function recalcPlayerRogueMods(player) {
   mods.scoreGainMultiplier = Math.max(1, mods.scoreGainMultiplier);
   mods.foodPointsMultiplier = Math.max(1, mods.foodPointsMultiplier);
   mods.trickPointsMultiplier = Math.max(1, mods.trickPointsMultiplier);
+  mods.trickDurationMultiplier = Math.max(1, mods.trickDurationMultiplier);
+  mods.brakeMultiplier = Math.max(1, mods.brakeMultiplier);
 
   player.rogueMods = mods;
   player.remainingYetiShield = Math.max(player.remainingYetiShield || 0, mods.yetiShieldCharges);
@@ -1309,10 +1305,7 @@ function pickWeightedUnique(options, count) {
 
 function buildUpgradeOptionsForPlayer(player) {
   const unlocked = new Set(player.persistentUnlocks || []);
-  const score = Math.floor(player.score || 0);
-  const eligible = ROGUE_UPGRADES.filter(upgrade => unlocked.has(upgrade.id) || score >= upgrade.unlockScore);
-  const fallback = ROGUE_UPGRADES.filter(upgrade => upgrade.unlockScore === 0);
-  const sourcePool = eligible.length >= 3 ? eligible : [...eligible, ...fallback];
+  const sourcePool = ROGUE_UPGRADES.filter(upgrade => unlocked.has(upgrade.id));
   const dedup = [];
   const seen = new Set();
   for (const up of sourcePool) {
@@ -1327,25 +1320,24 @@ function buildUpgradeOptionsForPlayer(player) {
     name: upgrade.name,
     rarity: upgrade.rarity,
     description: upgrade.description,
-    unlockScore: upgrade.unlockScore,
+    cost: upgrade.cost || 0,
     isUnlocked: unlocked.has(upgrade.id),
   }));
 }
 
 function getPlayerUpgradeSummary(player) {
-  const stacks = player.runUpgradeStacks || {};
-  return Object.entries(stacks)
-    .filter(([, count]) => (Number(count) || 0) > 0)
-    .map(([upgradeId, count]) => {
+  const owned = Array.isArray(player.persistentUnlocks) ? player.persistentUnlocks : [];
+  return owned
+    .map((upgradeId) => {
       const def = UPGRADE_MAP[upgradeId];
       return {
         id: upgradeId,
         name: def?.name || upgradeId,
         rarity: def?.rarity || 'common',
-        stacks: Number(count) || 0,
+        stacks: 1,
       };
     })
-    .sort((a, b) => b.stacks - a.stacks || a.name.localeCompare(b.name));
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function createPlayer(id, name, colorIndex) {
@@ -1565,7 +1557,6 @@ function startSki(room) {
   room.game.ski = {
     cameraY: 0,
     obstacles: [],
-    snowballs: [],
     yeti: null,
     yetiState: 'idle', // 'idle' | 'chasing' | 'fleeing'
     yetiTarget: null,
@@ -1591,9 +1582,6 @@ function startSki(room) {
     player.wipeoutTimer = 0;
     player.score = 0;
     player.trickTimer = 0;  // > 0 means doing a trick (from jump)
-    player.snowballCooldown = 0;
-    player.aimDx = 0;
-    player.aimDy = 0;
     player.levelScore = 0;
     player.roguePickSubmitted = false;
     recalcPlayerRogueMods(player);
@@ -1838,7 +1826,6 @@ function skiTick(roomId) {
 
     // Tick down timers
     if (player.trickTimer > 0) player.trickTimer--;
-    if (player.snowballCooldown > 0) player.snowballCooldown--;
 
     if (player.wipeoutTimer > 0) {
       player.wipeoutTimer--;
@@ -1900,7 +1887,7 @@ function skiTick(roomId) {
       if (px < ox + obsW && px + pw > ox && py < oy + obsH && py + ph > oy) {
         if (obs.type === 'jump') {
           if (player.trickTimer <= 0) {
-            player.trickTimer = SKI_TRICK_TICKS;
+            player.trickTimer = Math.max(1, Math.round(SKI_TRICK_TICKS * (player.rogueMods?.trickDurationMultiplier || 1)));
             const trickGain = Math.round(
               SKI_TRICK_POINTS
               * (player.rogueMods?.trickPointsMultiplier || 1)
@@ -1938,7 +1925,7 @@ function skiTick(roomId) {
   // Prune obstacles far behind camera
   ski.obstacles = ski.obstacles.filter(o => o.y > ski.cameraY - 200);
 
-  // ── Player-player collision (bounce off each other) ──
+  // ── Player-player collision (rear bump wipeouts) ──
   const activePlayers = Object.values(game.players).filter(
     p => isConnectedRacePlayer(room, p.id) && p.alive && p.wipeoutTimer <= 0
   );
@@ -1951,16 +1938,42 @@ function skiTick(roomId) {
       const dist = Math.sqrt(dx * dx + dy * dy);
       const minDist = SKI_PLAYER_HB_W + 10; // collision distance based on hitbox
       if (dist < minDist && dist > 0) {
+        const aBehindB = a.y < b.y - 8;
+        const bBehindA = b.y < a.y - 8;
+        let bumped = false;
+        if (aBehindB && a.vy >= b.vy - 1 && b.wipeoutTimer <= 0) {
+          const victimPenalty = Math.round(SKI_CRASH_PENALTY * (b.rogueMods?.crashPenaltyMultiplier || 1));
+          b.wipeoutTimer = Math.max(8, Math.round(SKI_WIPEOUT_TICKS * (b.rogueMods?.wipeoutMultiplier || 1)));
+          b.vx = 0;
+          b.vy = SKI_CAMERA_SPEED;
+          b.score = Math.max(0, b.score - victimPenalty);
+          b.levelScore = Math.max(0, b.levelScore - victimPenalty);
+          const hitGain = Math.round(SKI_BUMP_HIT_POINTS * (a.rogueMods?.scoreGainMultiplier || 1));
+          a.score += hitGain;
+          a.levelScore += hitGain;
+          bumped = true;
+        } else if (bBehindA && b.vy >= a.vy - 1 && a.wipeoutTimer <= 0) {
+          const victimPenalty = Math.round(SKI_CRASH_PENALTY * (a.rogueMods?.crashPenaltyMultiplier || 1));
+          a.wipeoutTimer = Math.max(8, Math.round(SKI_WIPEOUT_TICKS * (a.rogueMods?.wipeoutMultiplier || 1)));
+          a.vx = 0;
+          a.vy = SKI_CAMERA_SPEED;
+          a.score = Math.max(0, a.score - victimPenalty);
+          a.levelScore = Math.max(0, a.levelScore - victimPenalty);
+          const hitGain = Math.round(SKI_BUMP_HIT_POINTS * (b.rogueMods?.scoreGainMultiplier || 1));
+          b.score += hitGain;
+          b.levelScore += hitGain;
+          bumped = true;
+        }
+
         const nx = dx / dist;
         const ny = dy / dist;
-        // Hard push apart so they can't overlap
+        // Hard push apart so they can't overlap.
         const overlap = minDist - dist;
         a.x += nx * overlap * 0.5;
         a.y += ny * overlap * 0.5;
         b.x -= nx * overlap * 0.5;
         b.y -= ny * overlap * 0.5;
-        // Override target velocities so lerp doesn't eat the bounce
-        const bounceForce = 20;
+        const bounceForce = bumped ? 10 : 20;
         a.targetVx = a.targetVx + nx * bounceForce;
         a.targetVy = a.targetVy + ny * bounceForce;
         b.targetVx = b.targetVx - nx * bounceForce;
@@ -1970,65 +1983,6 @@ function skiTick(roomId) {
         b.vx -= nx * bounceForce;
         b.vy -= ny * bounceForce;
       }
-    }
-  }
-
-  // ── Snowball physics ──
-  for (let i = ski.snowballs.length - 1; i >= 0; i--) {
-    const sb = ski.snowballs[i];
-    sb.x += sb.vx;
-    sb.y += sb.vy;
-    sb.lifetime--;
-
-    // Remove if expired or off-screen
-    if (sb.lifetime <= 0 || sb.x < -50 || sb.x > SKI_COURSE_WIDTH + 50
-        || sb.y < ski.cameraY - 200 || sb.y > ski.cameraY + CANVAS_HEIGHT + 200) {
-      ski.snowballs.splice(i, 1);
-      continue;
-    }
-
-    // Check collision vs all players (skip owner and wiped-out players)
-    let hit = false;
-    for (const player of Object.values(game.players)) {
-      if (!isConnectedRacePlayer(room, player.id)) continue;
-      if (!player.alive || player.id === sb.ownerId) continue;
-      if (player.wipeoutTimer > 0) continue;
-
-      // Same player bounding box as obstacle collision, expanded by snowball radius
-      const pw = SKI_PLAYER_HB_W + SKI_SNOWBALL_RADIUS * 2;
-      const ph = SKI_PLAYER_HB_H + SKI_SNOWBALL_RADIUS * 2;
-      const px = player.x - pw / 2, py = player.y - ph + SKI_SNOWBALL_RADIUS;
-      // Swept check: current pos, previous pos, midpoint (speed=40 can skip boxes)
-      const prevSbX = sb.x - sb.vx, prevSbY = sb.y - sb.vy;
-      const midX = (sb.x + prevSbX) / 2, midY = (sb.y + prevSbY) / 2;
-      const inAABB = (sx, sy) => sx >= px && sx <= px + pw && sy >= py && sy <= py + ph;
-      if (inAABB(sb.x, sb.y) || inAABB(prevSbX, prevSbY) || inAABB(midX, midY)) {
-        // Hit! Wipeout target, award points to thrower
-        player.wipeoutTimer = Math.max(8, Math.round(SKI_WIPEOUT_TICKS * (player.rogueMods?.wipeoutMultiplier || 1)));
-        player.vx = 0;
-        player.vy = SKI_CAMERA_SPEED;
-        const victimPenalty = Math.round(SKI_CRASH_PENALTY * (player.rogueMods?.crashPenaltyMultiplier || 1));
-        player.score = Math.max(0, player.score - victimPenalty);
-        player.levelScore = Math.max(0, player.levelScore - victimPenalty);
-
-        const thrower = game.players[sb.ownerId];
-        if (thrower) {
-          const hitGain = Math.round(
-            SKI_SNOWBALL_HIT_POINTS * (thrower.rogueMods?.scoreGainMultiplier || 1)
-          );
-          thrower.score += hitGain;
-          thrower.levelScore += hitGain;
-        }
-
-        sb.hitX = sb.x;
-        sb.hitY = sb.y;
-        hit = true;
-        break;
-      }
-    }
-
-    if (hit) {
-      ski.snowballs.splice(i, 1);
     }
   }
 
@@ -2138,8 +2092,6 @@ function skiTick(roomId) {
       name: player.name,
       color: player.color,
       spriteUrl: player.spriteUrl,
-      aimDx: player.aimDx || 0,
-      aimDy: player.aimDy || 0,
       runUpgrades: getPlayerUpgradeSummary(player),
     };
   }
@@ -2148,7 +2100,6 @@ function skiTick(roomId) {
     type: 'game:ski-state',
     players: playerStates,
     obstacles: visibleObstacles.map(o => ({ type: o.type, x: o.x, y: o.y, w: o.w, h: o.h, subtype: o.subtype })),
-    snowballs: ski.snowballs.map(sb => ({ x: sb.x, y: sb.y, ownerId: sb.ownerId })),
     yeti: ski.yeti ? { x: ski.yeti.x, y: ski.yeti.y } : null,
     cameraY: ski.cameraY,
     levelNumber: ski.levelNumber,
@@ -2551,43 +2502,10 @@ wss.on('connection', (ws, req) => {
         // Set target velocities directly — physics loop will smoothly lerp toward them
         const lateralMax = SKI_MAX_LATERAL_SPEED * (skiPlayer.rogueMods?.lateralMultiplier || 1);
         const speedVariance = SKI_SPEED_VARIANCE * (skiPlayer.rogueMods?.speedVarianceMultiplier || 1);
+        const brakeMult = sdy < 0 ? (skiPlayer.rogueMods?.brakeMultiplier || 1) : 1;
+        const adjustedDy = Math.max(-1, Math.min(1, sdy * brakeMult));
         skiPlayer.targetVx = sdx * lateralMax;
-        skiPlayer.targetVy = SKI_CAMERA_SPEED + sdy * speedVariance;
-        break;
-      }
-
-      // ── Ski snowball throw ──
-      case 'game:ski-snowball': {
-        if (!room.game || room.game.gameMode !== 'ski' || room.game.phase !== 'playing') break;
-        const sbPlayer = room.game.players[user.id] || room.game.players[`${user.id}-test`];
-        if (!sbPlayer || !sbPlayer.alive || sbPlayer.wipeoutTimer > 0) break;
-        if (sbPlayer.snowballCooldown > 0) break;
-
-        const sbDxRaw = Number(message.dx);
-        const sbDyRaw = Number(message.dy);
-        const sbPower = Number(message.power);
-        if (!Number.isFinite(sbDxRaw) || !Number.isFinite(sbDyRaw) || !Number.isFinite(sbPower)) break;
-
-        // Normalize direction
-        const sbDist = Math.sqrt(sbDxRaw * sbDxRaw + sbDyRaw * sbDyRaw);
-        if (sbDist < 0.1) break;
-        const sbNx = sbDxRaw / sbDist;
-        const sbNy = sbDyRaw / sbDist;
-
-        // Create snowball projectile at player position
-        room.game.ski.snowballs.push({
-          x: sbPlayer.x,
-          y: sbPlayer.y,
-          vx: sbNx * SKI_SNOWBALL_SPEED,
-          vy: sbNy * SKI_SNOWBALL_SPEED + SKI_CAMERA_SPEED, // inherit camera scroll
-          ownerId: sbPlayer.id,
-          lifetime: SKI_SNOWBALL_LIFETIME,
-        });
-
-        const cooldown = Math.round(SKI_SNOWBALL_COOLDOWN * (sbPlayer.rogueMods?.snowballCooldownMultiplier || 1));
-        sbPlayer.snowballCooldown = Math.max(8, cooldown);
-        sbPlayer.aimDx = 0;
-        sbPlayer.aimDy = 0;
+        skiPlayer.targetVy = SKI_CAMERA_SPEED + adjustedDy * speedVariance;
         break;
       }
 
@@ -2625,17 +2543,10 @@ wss.on('connection', (ws, req) => {
         break;
       }
 
-      // ── Ski aim direction (live arrow on player) ──
-      case 'game:ski-aim': {
-        if (!room.game || room.game.gameMode !== 'ski' || room.game.phase !== 'playing') break;
-        const aimPlayer = room.game.players[user.id] || room.game.players[`${user.id}-test`];
-        if (!aimPlayer) break;
-        const aDx = Number(message.dx);
-        const aDy = Number(message.dy);
-        aimPlayer.aimDx = Number.isFinite(aDx) ? Math.max(-1, Math.min(1, aDx)) : 0;
-        aimPlayer.aimDy = Number.isFinite(aDy) ? Math.max(-1, Math.min(1, aDy)) : 0;
+      // Snowballs removed from gameplay.
+      case 'game:ski-snowball':
+      case 'game:ski-aim':
         break;
-      }
 
       // ── Host requests next game ──
       case 'game:restart': {
