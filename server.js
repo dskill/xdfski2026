@@ -64,6 +64,7 @@ const SKI_SNOWBALL_LIFETIME = 90;    // 3 seconds at 30 ticks/sec
 const SKI_SNOWBALL_COOLDOWN = 60;    // 2 seconds at 30 ticks/sec
 const SKI_SNOWBALL_RADIUS = 15;      // collision radius
 const SKI_SNOWBALL_HIT_POINTS = 75;  // points awarded to thrower on hit
+const SKI_FOOD_POINTS = 150;         // points for collecting food
 const CANVAS_HEIGHT = 1080;
 const DEFAULT_SPRITE_URL = '/generated/default-sprite.png';
 
@@ -953,24 +954,30 @@ function startSki(room) {
   });
 }
 
+const FOOD_TYPES = ['lasagna', 'enchilada', 'sushi'];
+
 function generateObstacleBand(ski, y) {
   const rng = ski.rng;
   const count = 1 + Math.floor(rng() * 3); // 1-3 obstacles per band
   for (let i = 0; i < count; i++) {
     const roll = rng();
-    let type, w, h;
-    if (roll < 0.30) {
+    let type, w, h, subtype;
+    if (roll < 0.25) {
       type = 'tree'; w = 90; h = 90;
-    } else if (roll < 0.50) {
+    } else if (roll < 0.40) {
       type = 'rock'; w = 25; h = 25;
+    } else if (roll < 0.55) {
+      type = 'food'; w = 50; h = 50;
+      subtype = FOOD_TYPES[Math.floor(rng() * FOOD_TYPES.length)];
     } else {
-      type = 'jump'; w = 140; h = 140; // jumps have large hitbox for easy triggering
+      type = 'jump'; w = 140; h = 140;
     }
     ski.obstacles.push({
       type,
       x: 40 + rng() * (SKI_COURSE_WIDTH - 80),
       y: y + rng() * SKI_OBSTACLE_BAND,
       w, h,
+      subtype: subtype || undefined,
     });
   }
 }
@@ -1059,6 +1066,9 @@ function skiTick(roomId) {
             player.trickTimer = SKI_TRICK_TICKS;
             player.score += SKI_TRICK_POINTS;
           }
+        } else if (obs.type === 'food') {
+          // Food: collect for points (no wipeout)
+          player.score += SKI_FOOD_POINTS;
         } else {
           // Tree or rock: wipeout + point penalty
           player.wipeoutTimer = SKI_WIPEOUT_TICKS;
@@ -1222,7 +1232,7 @@ function skiTick(roomId) {
   broadcastToRoom(roomId, {
     type: 'game:ski-state',
     players: playerStates,
-    obstacles: visibleObstacles.map(o => ({ type: o.type, x: o.x, y: o.y })),
+    obstacles: visibleObstacles.map(o => ({ type: o.type, x: o.x, y: o.y, subtype: o.subtype })),
     snowballs: ski.snowballs.map(sb => ({ x: sb.x, y: sb.y, ownerId: sb.ownerId })),
     yeti: ski.yeti ? { x: ski.yeti.x, y: ski.yeti.y } : null,
     cameraY: ski.cameraY,
@@ -1539,9 +1549,15 @@ wss.on('connection', (ws, req) => {
         if (!skiPlayer || !skiPlayer.alive || skiPlayer.wipeoutTimer > 0) break;
 
         const sdxRaw = Number(message.dx);
-        const sdx = Number.isFinite(sdxRaw) ? Math.max(-1, Math.min(1, sdxRaw)) : 0;
         const sdyRaw = Number(message.dy);
-        const sdy = Number.isFinite(sdyRaw) ? Math.max(-1, Math.min(1, sdyRaw)) : 0;
+        let sdx = Number.isFinite(sdxRaw) ? Math.max(-1, Math.min(1, sdxRaw)) : 0;
+        let sdy = Number.isFinite(sdyRaw) ? Math.max(-1, Math.min(1, sdyRaw)) : 0;
+        // Normalize so diagonal movement isn't faster than cardinal
+        const inputMag = Math.sqrt(sdx * sdx + sdy * sdy);
+        if (inputMag > 1) {
+          sdx /= inputMag;
+          sdy /= inputMag;
+        }
         // Set target velocities directly — physics loop will smoothly lerp toward them
         skiPlayer.targetVx = sdx * SKI_MAX_LATERAL_SPEED;
         skiPlayer.targetVy = SKI_CAMERA_SPEED + sdy * SKI_SPEED_VARIANCE;

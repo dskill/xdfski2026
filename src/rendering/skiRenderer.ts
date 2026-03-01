@@ -20,9 +20,10 @@ export interface SkiPlayer {
 }
 
 export interface SkiObstacle {
-  type: 'tree' | 'rock' | 'jump';
+  type: 'tree' | 'rock' | 'jump' | 'food';
   x: number;
   y: number;
+  subtype?: string;
 }
 
 export interface SkiSnowball {
@@ -211,11 +212,14 @@ export function renderSkiFrame(
     if (screenY < -100 || screenY > h + 100) continue;
 
     if (obs.type === 'tree') {
-      drawTree(ctx, screenX, screenY);
+      drawObstacleSprite(ctx, screenX, screenY, '/generated/tree-sprite.png', 90) || drawTree(ctx, screenX, screenY);
     } else if (obs.type === 'rock') {
-      drawRock(ctx, screenX, screenY);
+      drawObstacleSprite(ctx, screenX, screenY, '/generated/rock-sprite.png', 90) || drawRock(ctx, screenX, screenY);
     } else if (obs.type === 'jump') {
-      drawJump(ctx, screenX, screenY);
+      drawObstacleSprite(ctx, screenX, screenY, '/generated/jump-sprite.png', 240) || drawJump(ctx, screenX, screenY);
+    } else if (obs.type === 'food') {
+      const foodUrl = `/generated/${obs.subtype || 'sushi'}-sprite.png`;
+      drawObstacleSprite(ctx, screenX, screenY, foodUrl, 110) || drawFood(ctx, screenX, screenY, obs.subtype || 'sushi');
     }
   }
 
@@ -428,6 +432,79 @@ function drawSkierTrick(
   }
   // Fallback to normal skier
   drawSkier(ctx, x, y, player);
+}
+
+// Draw a generated sprite for obstacles/food — returns true if sprite loaded
+function drawObstacleSprite(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  url: string,
+  size: number,
+): boolean {
+  const img = loadSprite(url);
+  if (!img) return false;
+  const scale = size / Math.max(img.width, img.height);
+  const w = img.width * scale;
+  const h = img.height * scale;
+  ctx.drawImage(img, x - w / 2, y - h / 2, w, h);
+  return true;
+}
+
+function drawFood(ctx: CanvasRenderingContext2D, x: number, y: number, subtype: string) {
+  // Fallback food rendering — glowing pickup
+  const s = 2;
+
+  // Glow
+  ctx.fillStyle = 'rgba(255, 215, 0, 0.15)';
+  ctx.beginPath();
+  ctx.arc(x, y, 24 * s, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Shadow
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.15)';
+  ctx.beginPath();
+  ctx.ellipse(x + 2, y + 8 * s, 12 * s, 5 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Plate
+  ctx.fillStyle = '#F5F5DC';
+  ctx.beginPath();
+  ctx.ellipse(x, y, 14 * s, 8 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Food on plate
+  if (subtype === 'lasagna') {
+    ctx.fillStyle = '#D2691E';
+    ctx.fillRect(x - 8 * s, y - 6 * s, 16 * s, 10 * s);
+    ctx.fillStyle = '#FF6347';
+    ctx.fillRect(x - 7 * s, y - 5 * s, 14 * s, 3 * s);
+    ctx.fillStyle = '#FFD700';
+    ctx.fillRect(x - 7 * s, y - 2 * s, 14 * s, 2 * s);
+  } else if (subtype === 'enchilada') {
+    ctx.fillStyle = '#8B4513';
+    ctx.beginPath();
+    ctx.ellipse(x, y - 2 * s, 10 * s, 5 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FF4500';
+    ctx.beginPath();
+    ctx.ellipse(x, y - 3 * s, 8 * s, 3 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Sushi
+    ctx.fillStyle = '#2F4F4F';
+    ctx.fillRect(x - 6 * s, y - 4 * s, 12 * s, 8 * s);
+    ctx.fillStyle = '#FFF';
+    ctx.fillRect(x - 5 * s, y - 3 * s, 10 * s, 4 * s);
+    ctx.fillStyle = '#FF6347';
+    ctx.fillRect(x - 4 * s, y - 2 * s, 8 * s, 2 * s);
+  }
+
+  // Label
+  ctx.fillStyle = '#FFD700';
+  ctx.font = `bold 16px ${RETRO_FONT}`;
+  ctx.textAlign = 'center';
+  ctx.fillText('+' + 150, x, y - 18 * s);
 }
 
 function drawAimArrow(
