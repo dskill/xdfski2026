@@ -33,8 +33,6 @@ export default function HostPage({ testMode = false }: Props) {
   const testInputInterval = useRef<ReturnType<typeof setInterval> | null>(null);
   const prevPlayersRef = useRef<Record<string, { wipeoutTimer: number; trickTimer: number; score: number }>>({});
   const prevSnowballCountRef = useRef(0);
-  const [testSnowballCooldown, setTestSnowballCooldown] = useState(0);
-  const testCooldownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -141,22 +139,8 @@ export default function HostPage({ testMode = false }: Props) {
     send({ type: 'game:ski-input', dx, dy });
   }, [send]);
 
-  const handleTestSnowball = useCallback((dx: number, dy: number, power: number) => {
-    send({ type: 'game:ski-snowball', dx, dy, power });
-    setTestSnowballCooldown(2);
-    if (testCooldownTimerRef.current) clearInterval(testCooldownTimerRef.current);
-    const startTime = Date.now();
-    testCooldownTimerRef.current = setInterval(() => {
-      const elapsed = (Date.now() - startTime) / 1000;
-      const remaining = 2 - elapsed;
-      if (remaining <= 0) {
-        setTestSnowballCooldown(0);
-        if (testCooldownTimerRef.current) clearInterval(testCooldownTimerRef.current);
-        testCooldownTimerRef.current = null;
-      } else {
-        setTestSnowballCooldown(remaining);
-      }
-    }, 50);
+  const handleTestSnowball = useCallback((dx: number, dy: number) => {
+    send({ type: 'game:ski-snowball', dx, dy, power: 1 });
   }, [send]);
 
   useEffect(() => {
@@ -317,7 +301,7 @@ export default function HostPage({ testMode = false }: Props) {
             <AnalogPadInput onInput={handleTestAnalog} />
           </div>
           <div className="w-36 h-48 bg-black/30 rounded-2xl backdrop-blur-sm">
-            <SnowballInput onThrow={handleTestSnowball} cooldownRemaining={testSnowballCooldown} />
+            <SnowballInput onThrow={handleTestSnowball} />
           </div>
         </div>
       )}

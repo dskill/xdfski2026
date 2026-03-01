@@ -15,6 +15,8 @@ export interface SkiPlayer {
   name: string;
   color: string;
   spriteUrl: string | null;
+  aimDx: number;
+  aimDy: number;
 }
 
 export interface SkiObstacle {
@@ -308,6 +310,11 @@ export function renderSkiFrame(
       drawSkier(ctx, screenX, screenY, player);
     }
 
+    // ── Aim arrow ──
+    if ((player.aimDx !== 0 || player.aimDy !== 0) && player.alive && player.wipeoutTimer === 0) {
+      drawAimArrow(ctx, screenX, screenY, player.aimDx, player.aimDy, player.color);
+    }
+
   }
 
   // ── Particles (drawn on top of players) ──
@@ -421,6 +428,62 @@ function drawSkierTrick(
   }
   // Fallback to normal skier
   drawSkier(ctx, x, y, player);
+}
+
+function drawAimArrow(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  aimDx: number,
+  aimDy: number,
+  color: string,
+) {
+  const arrowLen = 80;
+  const headLen = 18;
+  const endX = x + aimDx * arrowLen;
+  const endY = y + aimDy * arrowLen;
+  const angle = Math.atan2(aimDy, aimDx);
+
+  ctx.save();
+
+  // Arrow shaft — black outline then colored fill
+  ctx.strokeStyle = '#000';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(endX, endY);
+  ctx.stroke();
+
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(endX, endY);
+  ctx.stroke();
+
+  // Arrowhead
+  const a1x = endX - headLen * Math.cos(angle - 0.45);
+  const a1y = endY - headLen * Math.sin(angle - 0.45);
+  const a2x = endX - headLen * Math.cos(angle + 0.45);
+  const a2y = endY - headLen * Math.sin(angle + 0.45);
+
+  ctx.fillStyle = '#000';
+  ctx.beginPath();
+  ctx.moveTo(endX + Math.cos(angle) * 3, endY + Math.sin(angle) * 3);
+  ctx.lineTo(a1x - Math.cos(angle + Math.PI / 2) * 2, a1y - Math.sin(angle + Math.PI / 2) * 2);
+  ctx.lineTo(a2x + Math.cos(angle + Math.PI / 2) * 2, a2y + Math.sin(angle + Math.PI / 2) * 2);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(endX, endY);
+  ctx.lineTo(a1x, a1y);
+  ctx.lineTo(a2x, a2y);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.restore();
 }
 
 function drawTree(ctx: CanvasRenderingContext2D, x: number, y: number) {

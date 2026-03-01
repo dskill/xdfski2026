@@ -45,21 +45,21 @@ const BALL_RADIUS = 8;
 const HOLE_RADIUS = 16;
 
 // ─── Ski Mode Constants ───
-const SKI_CAMERA_SPEED = 8;          // constant downhill camera scroll per tick
-const SKI_MAX_LATERAL_SPEED = 14;    // max left/right speed from full analog tilt
-const SKI_SPEED_VARIANCE = 4;        // how much faster/slower than camera player can go
-const SKI_LERP = 0.35;              // smoothing factor — very snappy response
-const SKI_WIPEOUT_TICKS = 45;
+const SKI_CAMERA_SPEED = 18;         // constant downhill camera scroll per tick (2.25x)
+const SKI_MAX_LATERAL_SPEED = 35;    // max left/right speed from full analog tilt (2.5x)
+const SKI_SPEED_VARIANCE = 10;       // how much faster/slower than camera player can go (2.5x)
+const SKI_LERP = 0.7;               // smoothing factor — near-instant response (2x)
+const SKI_WIPEOUT_TICKS = 25;
 const SKI_COURSE_WIDTH = 1920;
 const SKI_OBSTACLE_BAND = 400;
 const SKI_GAME_DURATION = 60 * 30;   // 1 minute at 30 ticks/sec = 1800 ticks
 const SKI_YETI_LEAD_TIME = 15 * 30;  // yeti appears 15 seconds before end
-const SKI_YETI_SPEED = 14;
+const SKI_YETI_SPEED = 30;
 const SKI_YETI_SPAWN_OFFSET = 120;
 const SKI_CRASH_PENALTY = 50;        // points lost per crash
 const SKI_TRICK_TICKS = 30;          // duration of trick animation after jump
 const SKI_TRICK_POINTS = 100;        // points earned per trick
-const SKI_SNOWBALL_SPEED = 18;       // snowball travel speed per tick
+const SKI_SNOWBALL_SPEED = 40;       // snowball travel speed per tick (2.2x)
 const SKI_SNOWBALL_LIFETIME = 90;    // 3 seconds at 30 ticks/sec
 const SKI_SNOWBALL_COOLDOWN = 60;    // 2 seconds at 30 ticks/sec
 const SKI_SNOWBALL_RADIUS = 15;      // collision radius
@@ -682,6 +682,8 @@ function addPlayerToExistingGame(room, id, username) {
     player.score = 0;
     player.trickTimer = 0;
     player.snowballCooldown = 0;
+    player.aimDx = 0;
+    player.aimDy = 0;
     if (!player.spriteUrl) {
       player.spriteUrl = DEFAULT_SPRITE_URL;
     }
@@ -936,6 +938,8 @@ function startSki(room) {
     player.score = 0;
     player.trickTimer = 0;  // > 0 means doing a trick (from jump)
     player.snowballCooldown = 0;
+    player.aimDx = 0;
+    player.aimDy = 0;
     if (!player.spriteUrl) {
       player.spriteUrl = DEFAULT_SPRITE_URL;
     }
@@ -1210,6 +1214,8 @@ function skiTick(roomId) {
       name: player.name,
       color: player.color,
       spriteUrl: player.spriteUrl,
+      aimDx: player.aimDx || 0,
+      aimDy: player.aimDy || 0,
     };
   }
 
@@ -1571,6 +1577,20 @@ wss.on('connection', (ws, req) => {
         });
 
         sbPlayer.snowballCooldown = SKI_SNOWBALL_COOLDOWN;
+        sbPlayer.aimDx = 0;
+        sbPlayer.aimDy = 0;
+        break;
+      }
+
+      // ── Ski aim direction (live arrow on player) ──
+      case 'game:ski-aim': {
+        if (!room.game || room.game.gameMode !== 'ski' || room.game.phase !== 'playing') break;
+        const aimPlayer = room.game.players[user.id] || room.game.players[`${user.id}-test`];
+        if (!aimPlayer) break;
+        const aDx = Number(message.dx);
+        const aDy = Number(message.dy);
+        aimPlayer.aimDx = Number.isFinite(aDx) ? Math.max(-1, Math.min(1, aDx)) : 0;
+        aimPlayer.aimDy = Number.isFinite(aDy) ? Math.max(-1, Math.min(1, aDy)) : 0;
         break;
       }
 

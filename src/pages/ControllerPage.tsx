@@ -10,8 +10,6 @@ interface Props {
   roomCode: string;
 }
 
-const SNOWBALL_COOLDOWN_SECS = 2;
-
 export default function ControllerPage({ roomCode }: Props) {
   const { send, connect, addHandler } = useWebSocket();
   const [status, setStatus] = useState<'connecting' | 'waiting' | 'playing' | 'eliminated' | 'game_over'>('connecting');
@@ -22,8 +20,6 @@ export default function ControllerPage({ roomCode }: Props) {
   const [skiScore, setSkiScore] = useState(0);
   const [skiAlive, setSkiAlive] = useState(true);
   const [skiWipeout, setSkiWipeout] = useState(0);
-  const [snowballCooldown, setSnowballCooldown] = useState(0);
-  const cooldownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const connectedRef = useRef(false);
 
   // Connect on mount
@@ -74,7 +70,6 @@ export default function ControllerPage({ roomCode }: Props) {
         setSkiAlive(true);
         setSkiScore(0);
         setSkiWipeout(0);
-        setSnowballCooldown(0);
       }),
       addHandler('game:ski-state', (msg) => {
         const players = msg.players as Record<string, { alive: boolean; score: number; wipeoutTimer: number }>;
@@ -103,31 +98,13 @@ export default function ControllerPage({ roomCode }: Props) {
     send({ type: 'game:ski-input', dx, dy });
   }, [send]);
 
-  const handleSnowball = useCallback((dx: number, dy: number, power: number) => {
-    send({ type: 'game:ski-snowball', dx, dy, power });
-    // Start local cooldown countdown
-    setSnowballCooldown(SNOWBALL_COOLDOWN_SECS);
-    if (cooldownTimerRef.current) clearInterval(cooldownTimerRef.current);
-    const startTime = Date.now();
-    cooldownTimerRef.current = setInterval(() => {
-      const elapsed = (Date.now() - startTime) / 1000;
-      const remaining = SNOWBALL_COOLDOWN_SECS - elapsed;
-      if (remaining <= 0) {
-        setSnowballCooldown(0);
-        if (cooldownTimerRef.current) clearInterval(cooldownTimerRef.current);
-        cooldownTimerRef.current = null;
-      } else {
-        setSnowballCooldown(remaining);
-      }
-    }, 50);
+  const handleSnowball = useCallback((dx: number, dy: number) => {
+    send({ type: 'game:ski-snowball', dx, dy, power: 1 });
   }, [send]);
 
-  // Cleanup cooldown timer
-  useEffect(() => {
-    return () => {
-      if (cooldownTimerRef.current) clearInterval(cooldownTimerRef.current);
-    };
-  }, []);
+  const handleAim = useCallback((dx: number, dy: number) => {
+    send({ type: 'game:ski-aim', dx, dy });
+  }, [send]);
 
   const canShoot = status === 'playing' && skiAlive && skiWipeout === 0;
 
@@ -192,18 +169,16 @@ export default function ControllerPage({ roomCode }: Props) {
         </div>
       )}
 
-      {/* Full-area stacked input: Movement pad with snowball overlay */}
+      {/* Stacked input: Snowball throw on top, Movement pad on bottom */}
       {(status === 'playing' || status === 'eliminated') && (
-        <div className="flex-1 relative">
+        <div className="flex-1 flex flex-col">
           {canShoot ? (
             <>
-              {/* Movement pad takes full area */}
-              <div className="absolute inset-0">
-                <AnalogPadInput onInput={handleAnalog} />
+              <div className="flex-1">
+                <SnowballInput onThrow={handleSnowball} onAim={handleAim} />
               </div>
-              {/* Snowball throw overlaid in top-right corner */}
-              <div className="absolute top-2 right-2" style={{ width: '35%', height: '40%', zIndex: 10 }}>
-                <SnowballInput onThrow={handleSnowball} cooldownRemaining={snowballCooldown} />
+              <div className="flex-1">
+                <AnalogPadInput onInput={handleAnalog} />
               </div>
             </>
           ) : (
