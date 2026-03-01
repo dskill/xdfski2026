@@ -35,6 +35,12 @@ export default function HostPage({ testMode = false }: Props) {
   const prevSnowballCountRef = useRef(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const [levelMeta, setLevelMeta] = useState({ levelNumber: 1, totalLevels: 3 });
+  const [upgradeStatus, setUpgradeStatus] = useState<{
+    secondsLeft: number;
+    picked: { id: string; name: string; upgradeName: string }[];
+    pending: { id: string; name: string }[];
+  } | null>(null);
 
   // Create room and connect
   useEffect(() => {
@@ -74,6 +80,15 @@ export default function HostPage({ testMode = false }: Props) {
         setGamePhase('playing');
         setSkiState(null);
         startMusic();
+        setUpgradeStatus(null);
+      }),
+      addHandler('game:ski-level-start', (msg) => {
+        setGamePhase('playing');
+        setUpgradeStatus(null);
+        setLevelMeta(prev => ({
+          levelNumber: (msg as any).levelNumber || prev.levelNumber || 1,
+          totalLevels: (msg as any).totalLevels || prev.totalLevels || 3,
+        }));
       }),
       addHandler('game:ski-state', (msg) => {
         // Detect events for sound effects
@@ -101,7 +116,23 @@ export default function HostPage({ testMode = false }: Props) {
           playThrowSound();
         }
         prevSnowballCountRef.current = snowballs.length;
+        setLevelMeta(prev => ({
+          levelNumber: (msg as any).levelNumber || prev.levelNumber,
+          totalLevels: (msg as any).totalLevels || prev.totalLevels,
+        }));
         setSkiState(msg as unknown as SkiState);
+      }),
+      addHandler('game:upgrade-phase', (msg) => {
+        setGamePhase('upgrade');
+        setUpgradeStatus({
+          secondsLeft: (msg as any).secondsLeft || 0,
+          picked: (msg as any).picked || [],
+          pending: (msg as any).pending || [],
+        });
+        setLevelMeta(prev => ({
+          levelNumber: (msg as any).levelNumber || prev.levelNumber,
+          totalLevels: (msg as any).totalLevels || prev.totalLevels,
+        }));
       }),
       addHandler('game:ski-over', (msg) => {
         const standings = (msg.standings as { id: string; name: string; color: string; score: number }[])
@@ -113,6 +144,7 @@ export default function HostPage({ testMode = false }: Props) {
         setGamePhase('lobby');
         setGameOverStandings(null);
         setSkiState(null);
+        setUpgradeStatus(null);
         testStartRef.current = false;
       }),
     ];
@@ -270,6 +302,12 @@ export default function HostPage({ testMode = false }: Props) {
     <div ref={containerRef} className="w-full h-full relative overflow-hidden bg-black">
       <SkiCanvas skiState={skiState} phase={gamePhase} />
 
+      {gamePhase !== 'lobby' && (
+        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-md bg-black/45 text-cyan-200 border border-cyan-500/30">
+          <p style={{ fontSize: '10px', letterSpacing: '1px' }}>LEVEL {levelMeta.levelNumber}/{levelMeta.totalLevels}</p>
+        </div>
+      )}
+
       {/* Fullscreen button */}
       <button
         onClick={toggleFullscreen}
@@ -295,6 +333,45 @@ export default function HostPage({ testMode = false }: Props) {
 
       {gamePhase === 'game_over' && gameOverStandings && (
         <ScoreboardOverlay standings={gameOverStandings} onRestart={handleRestart} />
+      )}
+
+      {gamePhase === 'upgrade' && upgradeStatus && (
+        <div className="absolute inset-0 bg-black/70 flex items-center justify-center z-40">
+          <div className="bg-black/75 border border-cyan-500/40 rounded-md p-6 w-full max-w-lg mx-4">
+            <h2 className="text-cyan-300 text-xl mb-2">Level Complete</h2>
+            <p className="text-white/70 text-sm mb-4">
+              Players are drafting upgrades ({upgradeStatus.secondsLeft}s left)
+            </p>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <p className="text-white text-sm mb-2">Picked</p>
+                <div className="flex flex-col gap-2">
+                  {upgradeStatus.picked.map(p => (
+                    <div key={p.id} className="bg-cyan-500/10 border border-cyan-500/30 rounded px-2 py-1 text-xs text-cyan-100">
+                      {p.name}: {p.upgradeName}
+                    </div>
+                  ))}
+                  {upgradeStatus.picked.length === 0 && (
+                    <p className="text-white/40 text-xs">No picks yet</p>
+                  )}
+                </div>
+              </div>
+              <div>
+                <p className="text-white text-sm mb-2">Pending</p>
+                <div className="flex flex-col gap-2">
+                  {upgradeStatus.pending.map(p => (
+                    <div key={p.id} className="bg-white/5 border border-white/10 rounded px-2 py-1 text-xs text-white/80">
+                      {p.name}
+                    </div>
+                  ))}
+                  {upgradeStatus.pending.length === 0 && (
+                    <p className="text-emerald-300 text-xs">Everyone locked in</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {gamePhase !== 'lobby' && roomId && (

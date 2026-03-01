@@ -10,6 +10,13 @@ import { networkInterfaces } from 'os';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
+function envInt(name, fallback) {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const value = Number.parseInt(raw, 10);
+  return Number.isFinite(value) ? value : fallback;
+}
+
 // Load .env
 try {
   const envFile = readFileSync(join(__dirname, '.env'), 'utf8');
@@ -52,7 +59,6 @@ const SKI_LERP = 0.7;               // smoothing factor — near-instant respons
 const SKI_WIPEOUT_TICKS = 25;
 const SKI_COURSE_WIDTH = 1920;
 const SKI_OBSTACLE_BAND = 400;
-const SKI_GAME_DURATION = 60 * 30;   // 1 minute at 30 ticks/sec = 1800 ticks
 const SKI_YETI_LEAD_TIME = 15 * 30;  // yeti appears 15 seconds before end
 const SKI_YETI_SPEED = 30;
 const SKI_YETI_SPAWN_OFFSET = 120;
@@ -65,12 +71,99 @@ const SKI_SNOWBALL_COOLDOWN = 60;    // 2 seconds at 30 ticks/sec
 const SKI_SNOWBALL_RADIUS = 15;      // collision radius
 const SKI_SNOWBALL_HIT_POINTS = 75;  // points awarded to thrower on hit
 const SKI_FOOD_POINTS = 150;         // points for collecting food
+const SKI_LEVEL_COUNT = Math.max(1, envInt('SKI_LEVEL_COUNT', 3));
+const SKI_LEVEL_DURATION_TICKS = Math.max(5 * 30, envInt('SKI_LEVEL_SECONDS', 20) * 30);
+const SKI_UPGRADE_PHASE_SECONDS = Math.max(3, envInt('SKI_UPGRADE_SECONDS', 15));
+const SKI_TOTAL_DURATION_TICKS = SKI_LEVEL_COUNT * SKI_LEVEL_DURATION_TICKS;
 // Player sprite is ~512x512 per frame at SKIER_SCALE 0.26 → ~133x133 on screen
 // Use a hitbox slightly smaller than visual for fair gameplay
 const SKI_PLAYER_HB_W = 80;         // player hitbox width (bottom-center anchored)
 const SKI_PLAYER_HB_H = 100;        // player hitbox height
 const CANVAS_HEIGHT = 1080;
 const DEFAULT_SPRITE_URL = '/generated/default-sprite.png';
+
+const UPGRADE_RARITY_WEIGHT = {
+  common: 1,
+  uncommon: 0.8,
+  rare: 0.45,
+};
+
+const ROGUE_UPGRADES = [
+  {
+    id: 'edge-control',
+    name: 'Edge Control',
+    rarity: 'common',
+    unlockScore: 0,
+    description: 'Sharper turns. +20% lateral control.',
+    effects: { lateralPct: 0.2 },
+  },
+  {
+    id: 'powder-thrusters',
+    name: 'Powder Thrusters',
+    rarity: 'common',
+    unlockScore: 350,
+    description: 'Carry speed through the downhill. +18% speed variance.',
+    effects: { variancePct: 0.18 },
+  },
+  {
+    id: 'quick-pack',
+    name: 'Quick Pack',
+    rarity: 'common',
+    unlockScore: 500,
+    description: 'Throw more often. -25% snowball cooldown.',
+    effects: { snowballCooldownPct: -0.25 },
+  },
+  {
+    id: 'trick-fever',
+    name: 'Trick Fever',
+    rarity: 'uncommon',
+    unlockScore: 750,
+    description: 'Jumps get juiced. +50% trick points.',
+    effects: { trickPointsPct: 0.5 },
+  },
+  {
+    id: 'snack-magnet',
+    name: 'Snack Magnet',
+    rarity: 'uncommon',
+    unlockScore: 900,
+    description: 'Easier food pickups. +30% pickup range.',
+    effects: { pickupRadiusPct: 0.3 },
+  },
+  {
+    id: 'impact-foam',
+    name: 'Impact Foam',
+    rarity: 'uncommon',
+    unlockScore: 1000,
+    description: 'Less pain on crashes. -35% crash penalty and wipeout time.',
+    effects: { crashPenaltyPct: -0.35, wipeoutPct: -0.35 },
+  },
+  {
+    id: 'blizzard-core',
+    name: 'Blizzard Core',
+    rarity: 'rare',
+    unlockScore: 1400,
+    description: 'All scoring is stronger. +22% score gain.',
+    effects: { scoreGainPct: 0.22 },
+  },
+  {
+    id: 'ice-rails',
+    name: 'Ice Rails',
+    rarity: 'rare',
+    unlockScore: 1600,
+    description: 'Unstoppable carving. +35% lateral, +20% speed variance.',
+    effects: { lateralPct: 0.35, variancePct: 0.2 },
+  },
+  {
+    id: 'yeti-insurance',
+    name: 'Yeti Insurance',
+    rarity: 'rare',
+    unlockScore: 1800,
+    description: 'First Yeti hit is absorbed this race.',
+    effects: { yetiShieldCharges: 1 },
+  },
+];
+
+const UPGRADE_MAP = Object.fromEntries(ROGUE_UPGRADES.map(u => [u.id, u]));
 
 function getLatestGeneratedSpriteUrl() {
   const dir = join(__dirname, 'public', 'generated');
@@ -376,6 +469,287 @@ const MIME_TYPES = {
   '.map': 'application/json', '.webp': 'image/webp',
 };
 
+const PLAYER_PROGRESS_PATH = join(__dirname, 'data', 'player-progress.json');
+
+async function createPlayerProgressStore() {
+  let useJsonFallback = true;
+  let pgClient = null;
+
+  async function readFallbackFile() {
+    try {
+      const raw = await readFile(PLAYER_PROGRESS_PATH, 'utf8');
+      return JSON.parse(raw);
+    } catch {
+      return { players: {} };
+    }
+  }
+
+  try {
+    const databaseUrl = process.env.DATABASE_URL || process.env.POSTGRES_URL || 'postgres://postgres:postgres@127.0.0.1:5432/postgres';
+    const pgMod = await import('pg');
+    pgClient = new pgMod.Client({ connectionString: databaseUrl });
+    await pgClient.connect();
+    await pgClient.query(`
+      CREATE TABLE IF NOT EXISTS rogue_players (
+        name TEXT PRIMARY KEY,
+        lifetime_points INTEGER NOT NULL DEFAULT 0,
+        runs_played INTEGER NOT NULL DEFAULT 0,
+        sprite_url TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+    await pgClient.query(`ALTER TABLE rogue_players ADD COLUMN IF NOT EXISTS sprite_url TEXT;`);
+    await pgClient.query(`
+      CREATE TABLE IF NOT EXISTS rogue_player_unlocks (
+        player_name TEXT NOT NULL REFERENCES rogue_players(name) ON DELETE CASCADE,
+        upgrade_id TEXT NOT NULL,
+        unlocked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (player_name, upgrade_id)
+      );
+    `);
+
+    // One-time best-effort migration from JSON fallback so existing jam characters appear in Postgres.
+    const fallbackData = await readFallbackFile();
+    const fallbackPlayers = Object.values(fallbackData.players || {});
+    if (fallbackPlayers.length > 0) {
+      for (const fallbackPlayer of fallbackPlayers) {
+        const name = String(fallbackPlayer.name || '').trim().slice(0, 24);
+        if (!name) continue;
+        const lifetimePoints = Math.max(0, Number(fallbackPlayer.lifetimePoints) || 0);
+        const runsPlayed = Math.max(0, Number(fallbackPlayer.runsPlayed) || 0);
+        const spriteUrl = typeof fallbackPlayer.spriteUrl === 'string' ? fallbackPlayer.spriteUrl : null;
+        await pgClient.query(
+          `INSERT INTO rogue_players (name, lifetime_points, runs_played, sprite_url)
+           VALUES ($1, $2, $3, $4)
+           ON CONFLICT (name) DO UPDATE
+           SET lifetime_points = GREATEST(rogue_players.lifetime_points, EXCLUDED.lifetime_points),
+               runs_played = GREATEST(rogue_players.runs_played, EXCLUDED.runs_played),
+               sprite_url = COALESCE(rogue_players.sprite_url, EXCLUDED.sprite_url),
+               updated_at = NOW()`,
+          [name, lifetimePoints, runsPlayed, spriteUrl]
+        );
+
+        const unlocks = Array.isArray(fallbackPlayer.unlockedUpgradeIds) ? fallbackPlayer.unlockedUpgradeIds : [];
+        for (const upgradeId of unlocks) {
+          if (!UPGRADE_MAP[upgradeId]) continue;
+          await pgClient.query(
+            `INSERT INTO rogue_player_unlocks (player_name, upgrade_id)
+             VALUES ($1, $2)
+             ON CONFLICT (player_name, upgrade_id) DO NOTHING`,
+            [name, upgradeId]
+          );
+        }
+      }
+      console.log(`[ROGUE] Migrated ${fallbackPlayers.length} fallback character(s) into Postgres`);
+    }
+
+    useJsonFallback = false;
+    console.log('[ROGUE] Player progress store connected to Postgres');
+  } catch (error) {
+    console.warn('[ROGUE] Postgres unavailable, falling back to JSON progress file:', error?.message || error);
+  }
+
+  async function readFallback() {
+    return readFallbackFile();
+  }
+
+  async function writeFallback(data) {
+    await mkdir(join(__dirname, 'data'), { recursive: true });
+    await writeFile(PLAYER_PROGRESS_PATH, JSON.stringify(data, null, 2), 'utf8');
+  }
+
+  async function getOrCreateCharacter(rawName) {
+    const name = String(rawName || '').trim().slice(0, 24);
+    if (!name) throw new Error('Missing character name');
+
+    if (!useJsonFallback && pgClient) {
+      await pgClient.query(
+        `INSERT INTO rogue_players (name) VALUES ($1) ON CONFLICT (name) DO NOTHING`,
+        [name]
+      );
+      const profile = await pgClient.query(
+        `SELECT name, lifetime_points, runs_played, sprite_url FROM rogue_players WHERE name = $1`,
+        [name]
+      );
+      const unlocks = await pgClient.query(
+        `SELECT upgrade_id FROM rogue_player_unlocks WHERE player_name = $1 ORDER BY unlocked_at ASC`,
+        [name]
+      );
+      return {
+        name,
+        lifetimePoints: profile.rows[0]?.lifetime_points || 0,
+        runsPlayed: profile.rows[0]?.runs_played || 0,
+        spriteUrl: profile.rows[0]?.sprite_url || null,
+        unlockedUpgradeIds: unlocks.rows.map(r => r.upgrade_id),
+      };
+    }
+
+    const data = await readFallback();
+    if (!data.players[name]) {
+      data.players[name] = {
+        name,
+        lifetimePoints: 0,
+        runsPlayed: 0,
+        spriteUrl: null,
+        unlockedUpgradeIds: [],
+        updatedAt: Date.now(),
+      };
+      await writeFallback(data);
+    }
+    const player = data.players[name];
+    return {
+      name: player.name,
+      lifetimePoints: player.lifetimePoints || 0,
+      runsPlayed: player.runsPlayed || 0,
+      spriteUrl: player.spriteUrl || null,
+      unlockedUpgradeIds: Array.isArray(player.unlockedUpgradeIds) ? player.unlockedUpgradeIds : [],
+    };
+  }
+
+  async function listCharacters(limit = 40) {
+    if (!useJsonFallback && pgClient) {
+      const profiles = await pgClient.query(
+        `SELECT name, lifetime_points, runs_played, sprite_url
+         FROM rogue_players
+         ORDER BY updated_at DESC, lifetime_points DESC
+         LIMIT $1`,
+        [Math.max(1, Math.min(200, limit))]
+      );
+      const unlockCounts = await pgClient.query(
+        `SELECT player_name, COUNT(*)::int AS count
+         FROM rogue_player_unlocks
+         GROUP BY player_name`
+      );
+      const countMap = Object.fromEntries(unlockCounts.rows.map(r => [r.player_name, r.count]));
+      return profiles.rows.map(row => ({
+        name: row.name,
+        lifetimePoints: row.lifetime_points,
+        runsPlayed: row.runs_played,
+        spriteUrl: row.sprite_url || null,
+        unlockCount: countMap[row.name] || 0,
+      }));
+    }
+
+    const data = await readFallback();
+    const entries = Object.values(data.players || {})
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+      .slice(0, Math.max(1, Math.min(200, limit)));
+    return entries.map(player => ({
+      name: player.name,
+      lifetimePoints: player.lifetimePoints || 0,
+      runsPlayed: player.runsPlayed || 0,
+      spriteUrl: player.spriteUrl || null,
+      unlockCount: Array.isArray(player.unlockedUpgradeIds) ? player.unlockedUpgradeIds.length : 0,
+    }));
+  }
+
+  async function unlockUpgrade(rawName, upgradeId) {
+    const profile = await getOrCreateCharacter(rawName);
+    if (!UPGRADE_MAP[upgradeId]) return false;
+    if (profile.unlockedUpgradeIds.includes(upgradeId)) return false;
+
+    if (!useJsonFallback && pgClient) {
+      await pgClient.query(
+        `INSERT INTO rogue_player_unlocks (player_name, upgrade_id) VALUES ($1, $2)
+         ON CONFLICT (player_name, upgrade_id) DO NOTHING`,
+        [profile.name, upgradeId]
+      );
+      await pgClient.query(`UPDATE rogue_players SET updated_at = NOW() WHERE name = $1`, [profile.name]);
+      return true;
+    }
+
+    const data = await readFallback();
+    const player = data.players[profile.name] || {
+      name: profile.name,
+      lifetimePoints: 0,
+      runsPlayed: 0,
+      spriteUrl: null,
+      unlockedUpgradeIds: [],
+      updatedAt: Date.now(),
+    };
+    if (!player.unlockedUpgradeIds.includes(upgradeId)) {
+      player.unlockedUpgradeIds.push(upgradeId);
+      player.updatedAt = Date.now();
+      data.players[profile.name] = player;
+      await writeFallback(data);
+      return true;
+    }
+    return false;
+  }
+
+  async function recordRun(rawName, points) {
+    const profile = await getOrCreateCharacter(rawName);
+    const numericPoints = Math.max(0, Math.floor(Number(points) || 0));
+
+    if (!useJsonFallback && pgClient) {
+      await pgClient.query(
+        `UPDATE rogue_players
+         SET lifetime_points = lifetime_points + $2,
+             runs_played = runs_played + 1,
+             updated_at = NOW()
+         WHERE name = $1`,
+        [profile.name, numericPoints]
+      );
+      return;
+    }
+
+    const data = await readFallback();
+    const player = data.players[profile.name] || {
+      name: profile.name,
+      lifetimePoints: 0,
+      runsPlayed: 0,
+      spriteUrl: null,
+      unlockedUpgradeIds: [],
+      updatedAt: Date.now(),
+    };
+    player.lifetimePoints = (player.lifetimePoints || 0) + numericPoints;
+    player.runsPlayed = (player.runsPlayed || 0) + 1;
+    player.updatedAt = Date.now();
+    data.players[profile.name] = player;
+    await writeFallback(data);
+  }
+
+  async function setCharacterSprite(rawName, spriteUrl) {
+    const profile = await getOrCreateCharacter(rawName);
+    const normalizedSprite = typeof spriteUrl === 'string' && spriteUrl.trim() ? spriteUrl.trim() : null;
+    if (!normalizedSprite) return false;
+
+    if (!useJsonFallback && pgClient) {
+      await pgClient.query(
+        `UPDATE rogue_players SET sprite_url = $2, updated_at = NOW() WHERE name = $1`,
+        [profile.name, normalizedSprite]
+      );
+      return true;
+    }
+
+    const data = await readFallback();
+    const player = data.players[profile.name] || {
+      name: profile.name,
+      lifetimePoints: 0,
+      runsPlayed: 0,
+      spriteUrl: null,
+      unlockedUpgradeIds: [],
+      updatedAt: Date.now(),
+    };
+    player.spriteUrl = normalizedSprite;
+    player.updatedAt = Date.now();
+    data.players[profile.name] = player;
+    await writeFallback(data);
+    return true;
+  }
+
+  return {
+    getOrCreateCharacter,
+    listCharacters,
+    unlockUpgrade,
+    recordRun,
+    setCharacterSprite,
+  };
+}
+
+const playerProgressStorePromise = createPlayerProgressStore();
+
 // ─── HTTP Handler ───
 
 const requestHandler = async (req, res) => {
@@ -395,7 +769,7 @@ const requestHandler = async (req, res) => {
   if (url.pathname === '/api/auth' && req.method === 'POST') {
     let body = '';
     req.on('data', chunk => body += chunk);
-    req.on('end', () => {
+    req.on('end', async () => {
       try {
         const { username, roomId, role } = JSON.parse(body);
         if (!roomId) {
@@ -403,18 +777,61 @@ const requestHandler = async (req, res) => {
           res.end(JSON.stringify({ error: 'Missing roomId' }));
           return;
         }
+        const normalizedName = String(username || 'Player').trim().slice(0, 24) || 'Player';
+        if (role !== 'host') {
+          const store = await playerProgressStorePromise;
+          await store.getOrCreateCharacter(normalizedName);
+        }
         const id = randomUUID();
         const token = jwt.sign(
-          { username: username || 'Player', roomId, id, role: role || 'player' },
+          { username: normalizedName, roomId, id, role: role || 'player' },
           JWT_SECRET,
           { expiresIn: '24h' }
         );
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ token, id, username: username || 'Player' }));
+        res.end(JSON.stringify({ token, id, username: normalizedName }));
       } catch (e) {
         console.error('[AUTH] Error:', e);
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Invalid JSON: ' + e.message }));
+      }
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/characters' && req.method === 'GET') {
+    try {
+      const limit = Number(url.searchParams.get('limit') || 40);
+      const store = await playerProgressStorePromise;
+      const characters = await store.listCharacters(limit);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ characters }));
+    } catch (error) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Failed to list characters' }));
+    }
+    return;
+  }
+
+  if (url.pathname === '/api/characters/select' && req.method === 'POST') {
+    let body = '';
+    req.on('data', chunk => body += chunk);
+    req.on('end', async () => {
+      try {
+        const { name } = JSON.parse(body || '{}');
+        const normalized = String(name || '').trim().slice(0, 24);
+        if (!normalized) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Missing name' }));
+          return;
+        }
+        const store = await playerProgressStorePromise;
+        const profile = await store.getOrCreateCharacter(normalized);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(profile));
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Invalid request body' }));
       }
     });
     return;
@@ -689,6 +1106,8 @@ function addPlayerToExistingGame(room, id, username) {
     player.snowballCooldown = 0;
     player.aimDx = 0;
     player.aimDy = 0;
+    player.levelScore = 0;
+    player.roguePickSubmitted = false;
     if (!player.spriteUrl) {
       player.spriteUrl = DEFAULT_SPRITE_URL;
     }
@@ -710,6 +1129,102 @@ function addPlayerToExistingGame(room, id, username) {
 
 // ─── Game Logic ───
 
+function getDefaultRogueMods() {
+  return {
+    lateralMultiplier: 1,
+    speedVarianceMultiplier: 1,
+    snowballCooldownMultiplier: 1,
+    trickPointsMultiplier: 1,
+    foodPointsMultiplier: 1,
+    crashPenaltyMultiplier: 1,
+    wipeoutMultiplier: 1,
+    pickupRadiusMultiplier: 1,
+    scoreGainMultiplier: 1,
+    yetiShieldCharges: 0,
+  };
+}
+
+function recalcPlayerRogueMods(player) {
+  const mods = getDefaultRogueMods();
+  const stacks = player.runUpgradeStacks || {};
+
+  for (const [upgradeId, countRaw] of Object.entries(stacks)) {
+    const count = Math.max(0, Number(countRaw) || 0);
+    if (count <= 0) continue;
+    const def = UPGRADE_MAP[upgradeId];
+    if (!def) continue;
+    const e = def.effects || {};
+    if (e.lateralPct) mods.lateralMultiplier += e.lateralPct * count;
+    if (e.variancePct) mods.speedVarianceMultiplier += e.variancePct * count;
+    if (e.snowballCooldownPct) mods.snowballCooldownMultiplier += e.snowballCooldownPct * count;
+    if (e.trickPointsPct) mods.trickPointsMultiplier += e.trickPointsPct * count;
+    if (e.foodPointsPct) mods.foodPointsMultiplier += e.foodPointsPct * count;
+    if (e.crashPenaltyPct) mods.crashPenaltyMultiplier += e.crashPenaltyPct * count;
+    if (e.wipeoutPct) mods.wipeoutMultiplier += e.wipeoutPct * count;
+    if (e.pickupRadiusPct) mods.pickupRadiusMultiplier += e.pickupRadiusPct * count;
+    if (e.scoreGainPct) mods.scoreGainMultiplier += e.scoreGainPct * count;
+    if (e.yetiShieldCharges) mods.yetiShieldCharges += e.yetiShieldCharges * count;
+  }
+
+  mods.snowballCooldownMultiplier = Math.max(0.25, mods.snowballCooldownMultiplier);
+  mods.crashPenaltyMultiplier = Math.max(0.2, mods.crashPenaltyMultiplier);
+  mods.wipeoutMultiplier = Math.max(0.25, mods.wipeoutMultiplier);
+  mods.lateralMultiplier = Math.max(0.5, mods.lateralMultiplier);
+  mods.speedVarianceMultiplier = Math.max(0.5, mods.speedVarianceMultiplier);
+  mods.pickupRadiusMultiplier = Math.max(1, mods.pickupRadiusMultiplier);
+  mods.scoreGainMultiplier = Math.max(1, mods.scoreGainMultiplier);
+  mods.foodPointsMultiplier = Math.max(1, mods.foodPointsMultiplier);
+  mods.trickPointsMultiplier = Math.max(1, mods.trickPointsMultiplier);
+
+  player.rogueMods = mods;
+  player.remainingYetiShield = Math.max(player.remainingYetiShield || 0, mods.yetiShieldCharges);
+}
+
+function pickWeightedUnique(options, count) {
+  const picked = [];
+  const pool = [...options];
+  while (picked.length < count && pool.length > 0) {
+    const total = pool.reduce((sum, item) => sum + (UPGRADE_RARITY_WEIGHT[item.rarity] || 1), 0);
+    let roll = Math.random() * total;
+    let idx = 0;
+    for (let i = 0; i < pool.length; i++) {
+      roll -= (UPGRADE_RARITY_WEIGHT[pool[i].rarity] || 1);
+      if (roll <= 0) {
+        idx = i;
+        break;
+      }
+    }
+    picked.push(pool[idx]);
+    pool.splice(idx, 1);
+  }
+  return picked;
+}
+
+function buildUpgradeOptionsForPlayer(player) {
+  const unlocked = new Set(player.persistentUnlocks || []);
+  const score = Math.floor(player.score || 0);
+  const eligible = ROGUE_UPGRADES.filter(upgrade => unlocked.has(upgrade.id) || score >= upgrade.unlockScore);
+  const fallback = ROGUE_UPGRADES.filter(upgrade => upgrade.unlockScore === 0);
+  const sourcePool = eligible.length >= 3 ? eligible : [...eligible, ...fallback];
+  const dedup = [];
+  const seen = new Set();
+  for (const up of sourcePool) {
+    if (!seen.has(up.id)) {
+      seen.add(up.id);
+      dedup.push(up);
+    }
+  }
+  const picked = pickWeightedUnique(dedup, Math.min(3, dedup.length));
+  return picked.map(upgrade => ({
+    id: upgrade.id,
+    name: upgrade.name,
+    rarity: upgrade.rarity,
+    description: upgrade.description,
+    unlockScore: upgrade.unlockScore,
+    isUnlocked: unlocked.has(upgrade.id),
+  }));
+}
+
 function createPlayer(id, name, colorIndex) {
   return {
     id,
@@ -721,6 +1236,13 @@ function createPlayer(id, name, colorIndex) {
     sunk: false,
     atRest: true,
     shotCount: 0,
+    persistentUnlocks: [],
+    runUpgradeStacks: {},
+    newlyUnlocked: [],
+    rogueMods: getDefaultRogueMods(),
+    remainingYetiShield: 0,
+    levelScore: 0,
+    roguePickSubmitted: false,
   };
 }
 
@@ -927,6 +1449,10 @@ function startSki(room) {
     obstacleGenY: 800,
     rng: mulberry32(Date.now()),
     tickCount: 0,
+    levelNumber: 1,
+    levelTick: 0,
+    inUpgradePhase: false,
+    upgrade: null,
   };
 
   playerIds.forEach((id, i) => {
@@ -945,6 +1471,9 @@ function startSki(room) {
     player.snowballCooldown = 0;
     player.aimDx = 0;
     player.aimDy = 0;
+    player.levelScore = 0;
+    player.roguePickSubmitted = false;
+    recalcPlayerRogueMods(player);
     if (!player.spriteUrl) {
       player.spriteUrl = DEFAULT_SPRITE_URL;
     }
@@ -955,6 +1484,8 @@ function startSki(room) {
   broadcastToRoom(room.id, {
     type: 'game:ski-start',
     courseWidth: SKI_COURSE_WIDTH,
+    levelNumber: 1,
+    totalLevels: SKI_LEVEL_COUNT,
   });
 }
 
@@ -986,16 +1517,190 @@ function generateObstacleBand(ski, y) {
   }
 }
 
+async function persistUpgradeUnlock(player, upgradeId) {
+  try {
+    const store = await playerProgressStorePromise;
+    const unlocked = await store.unlockUpgrade(player.name, upgradeId);
+    if (unlocked && !player.persistentUnlocks.includes(upgradeId)) {
+      player.persistentUnlocks.push(upgradeId);
+      player.newlyUnlocked.push(upgradeId);
+    }
+  } catch (error) {
+    console.warn('[ROGUE] Failed to persist unlock:', error?.message || error);
+  }
+}
+
+function applyUpgradeSelection(player, upgradeId) {
+  if (!UPGRADE_MAP[upgradeId]) return false;
+  player.runUpgradeStacks[upgradeId] = (player.runUpgradeStacks[upgradeId] || 0) + 1;
+  recalcPlayerRogueMods(player);
+  player.roguePickSubmitted = true;
+  return true;
+}
+
+function beginUpgradePhase(room) {
+  const { game } = room;
+  if (!game?.ski) return;
+
+  game.phase = 'upgrade';
+  game.ski.inUpgradePhase = true;
+
+  const connectedPlayers = Object.values(game.players).filter(p => isConnectedRacePlayer(room, p.id));
+  const offersByPlayer = {};
+  const picks = {};
+
+  for (const player of connectedPlayers) {
+    const options = buildUpgradeOptionsForPlayer(player);
+    offersByPlayer[player.id] = options;
+    picks[player.id] = null;
+    player.roguePickSubmitted = false;
+    sendTo(room.id, player.id, {
+      type: 'game:upgrade-options',
+      levelNumber: game.ski.levelNumber,
+      totalLevels: SKI_LEVEL_COUNT,
+      options,
+      score: Math.floor(player.score || 0),
+      secondsLeft: SKI_UPGRADE_PHASE_SECONDS,
+    });
+  }
+
+  game.ski.upgrade = {
+    startedAt: Date.now(),
+    deadlineAt: Date.now() + SKI_UPGRADE_PHASE_SECONDS * 1000,
+    offersByPlayer,
+    picks,
+  };
+
+  broadcastToRoom(room.id, {
+    type: 'game:upgrade-phase',
+    levelNumber: game.ski.levelNumber,
+    totalLevels: SKI_LEVEL_COUNT,
+    secondsLeft: SKI_UPGRADE_PHASE_SECONDS,
+    picked: [],
+    pending: connectedPlayers.map(p => ({ id: p.id, name: p.name })),
+  });
+}
+
+function publishUpgradeStatus(room) {
+  const upgradeState = room.game?.ski?.upgrade;
+  if (!upgradeState) return;
+  const connectedPlayers = Object.values(room.game.players).filter(p => isConnectedRacePlayer(room, p.id));
+  const picked = [];
+  const pending = [];
+  const secondsLeft = Math.max(0, Math.ceil((upgradeState.deadlineAt - Date.now()) / 1000));
+  for (const player of connectedPlayers) {
+    const pick = upgradeState.picks[player.id];
+    if (pick) {
+      picked.push({ id: player.id, name: player.name, upgradeId: pick.id, upgradeName: pick.name });
+    } else {
+      pending.push({ id: player.id, name: player.name });
+      const options = upgradeState.offersByPlayer[player.id] || [];
+      // Re-send options while pending so a missed packet doesn't soft-lock the draft UI.
+      sendTo(room.id, player.id, {
+        type: 'game:upgrade-options',
+        levelNumber: room.game.ski.levelNumber,
+        totalLevels: SKI_LEVEL_COUNT,
+        options,
+        score: Math.floor(player.score || 0),
+        secondsLeft,
+      });
+    }
+  }
+  broadcastToRoom(room.id, {
+    type: 'game:upgrade-phase',
+    levelNumber: room.game.ski.levelNumber,
+    totalLevels: SKI_LEVEL_COUNT,
+    secondsLeft,
+    picked,
+    pending,
+  });
+}
+
+function advanceToNextSkiLevel(room) {
+  const { game } = room;
+  if (!game?.ski) return;
+  game.ski.levelNumber += 1;
+  game.ski.levelTick = 0;
+  game.ski.inUpgradePhase = false;
+  game.ski.upgrade = null;
+  game.phase = 'playing';
+
+  broadcastToRoom(room.id, {
+    type: 'game:ski-level-start',
+    levelNumber: game.ski.levelNumber,
+    totalLevels: SKI_LEVEL_COUNT,
+  });
+}
+
+function finalizeUpgradePhase(room) {
+  const { game } = room;
+  const upgradeState = game?.ski?.upgrade;
+  if (!upgradeState) return;
+
+  const connectedPlayers = Object.values(game.players).filter(p => isConnectedRacePlayer(room, p.id));
+  for (const player of connectedPlayers) {
+    const existingPick = upgradeState.picks[player.id];
+    if (existingPick) continue;
+    const options = upgradeState.offersByPlayer[player.id] || [];
+    if (options.length === 0) continue;
+    const autoPick = options[Math.floor(Math.random() * options.length)];
+    applyUpgradeSelection(player, autoPick.id);
+    upgradeState.picks[player.id] = {
+      id: autoPick.id,
+      name: autoPick.name,
+      auto: true,
+    };
+    if (!autoPick.isUnlocked) {
+      persistUpgradeUnlock(player, autoPick.id);
+    }
+    sendTo(room.id, player.id, {
+      type: 'game:upgrade-picked',
+      upgradeId: autoPick.id,
+      upgradeName: autoPick.name,
+      auto: true,
+    });
+  }
+
+  publishUpgradeStatus(room);
+  advanceToNextSkiLevel(room);
+}
+
+function upgradeTick(roomId) {
+  const room = rooms.get(roomId);
+  if (!room || !room.game || room.game.phase !== 'upgrade' || !room.game.ski?.upgrade) return;
+
+  const upgradeState = room.game.ski.upgrade;
+  const connectedPlayers = Object.values(room.game.players).filter(p => isConnectedRacePlayer(room, p.id));
+  const allPicked = connectedPlayers.every(player => !!upgradeState.picks[player.id]);
+  const expired = Date.now() >= upgradeState.deadlineAt;
+
+  if (allPicked || expired) {
+    finalizeUpgradePhase(room);
+    return;
+  }
+
+  if (!upgradeState.lastStatusTick || Date.now() - upgradeState.lastStatusTick >= 1000) {
+    upgradeState.lastStatusTick = Date.now();
+    publishUpgradeStatus(room);
+  }
+}
+
 function skiTick(roomId) {
   const room = rooms.get(roomId);
-  if (!room || !room.game || room.game.phase !== 'playing') return;
+  if (!room || !room.game) return;
+  if (room.game.phase === 'upgrade') {
+    upgradeTick(roomId);
+    return;
+  }
+  if (room.game.phase !== 'playing') return;
   const { game } = room;
   const ski = game.ski;
   if (!ski) return;
 
   // Tick counter and time remaining
   ski.tickCount++;
-  const timeRemaining = Math.max(0, SKI_GAME_DURATION - ski.tickCount);
+  ski.levelTick++;
+  const timeRemaining = Math.max(0, SKI_TOTAL_DURATION_TICKS - ski.tickCount);
 
   // Constant camera scroll
   ski.cameraY += SKI_CAMERA_SPEED;
@@ -1061,23 +1766,40 @@ function skiTick(roomId) {
 
       const pw = SKI_PLAYER_HB_W, ph = SKI_PLAYER_HB_H;
       const px = player.x - pw / 2, py = player.y - ph;
-      const ox = obs.x - obs.w / 2, oy = obs.y - obs.h / 2;
+      const pickupScale = obs.type === 'food' ? (player.rogueMods?.pickupRadiusMultiplier || 1) : 1;
+      const obsW = obs.w * pickupScale;
+      const obsH = obs.h * pickupScale;
+      const ox = obs.x - obsW / 2, oy = obs.y - obsH / 2;
 
-      if (px < ox + obs.w && px + pw > ox && py < oy + obs.h && py + ph > oy) {
+      if (px < ox + obsW && px + pw > ox && py < oy + obsH && py + ph > oy) {
         if (obs.type === 'jump') {
           if (player.trickTimer <= 0) {
             player.trickTimer = SKI_TRICK_TICKS;
-            player.score += SKI_TRICK_POINTS;
+            const trickGain = Math.round(
+              SKI_TRICK_POINTS
+              * (player.rogueMods?.trickPointsMultiplier || 1)
+              * (player.rogueMods?.scoreGainMultiplier || 1)
+            );
+            player.score += trickGain;
+            player.levelScore += trickGain;
           }
         } else if (obs.type === 'food') {
           // Food: collect for points (no wipeout)
-          player.score += SKI_FOOD_POINTS;
+          const foodGain = Math.round(
+            SKI_FOOD_POINTS
+            * (player.rogueMods?.foodPointsMultiplier || 1)
+            * (player.rogueMods?.scoreGainMultiplier || 1)
+          );
+          player.score += foodGain;
+          player.levelScore += foodGain;
         } else {
           // Tree or rock: wipeout + point penalty
-          player.wipeoutTimer = SKI_WIPEOUT_TICKS;
+          player.wipeoutTimer = Math.max(8, Math.round(SKI_WIPEOUT_TICKS * (player.rogueMods?.wipeoutMultiplier || 1)));
           player.vx = 0;
           player.vy = SKI_CAMERA_SPEED;
-          player.score = Math.max(0, player.score - SKI_CRASH_PENALTY);
+          const crashPenalty = Math.round(SKI_CRASH_PENALTY * (player.rogueMods?.crashPenaltyMultiplier || 1));
+          player.score = Math.max(0, player.score - crashPenalty);
+          player.levelScore = Math.max(0, player.levelScore - crashPenalty);
         }
         obs.hit = true;
       }
@@ -1156,14 +1878,20 @@ function skiTick(roomId) {
       const inAABB = (sx, sy) => sx >= px && sx <= px + pw && sy >= py && sy <= py + ph;
       if (inAABB(sb.x, sb.y) || inAABB(prevSbX, prevSbY) || inAABB(midX, midY)) {
         // Hit! Wipeout target, award points to thrower
-        player.wipeoutTimer = SKI_WIPEOUT_TICKS;
+        player.wipeoutTimer = Math.max(8, Math.round(SKI_WIPEOUT_TICKS * (player.rogueMods?.wipeoutMultiplier || 1)));
         player.vx = 0;
         player.vy = SKI_CAMERA_SPEED;
-        player.score = Math.max(0, player.score - SKI_CRASH_PENALTY);
+        const victimPenalty = Math.round(SKI_CRASH_PENALTY * (player.rogueMods?.crashPenaltyMultiplier || 1));
+        player.score = Math.max(0, player.score - victimPenalty);
+        player.levelScore = Math.max(0, player.levelScore - victimPenalty);
 
         const thrower = game.players[sb.ownerId];
         if (thrower) {
-          thrower.score += SKI_SNOWBALL_HIT_POINTS;
+          const hitGain = Math.round(
+            SKI_SNOWBALL_HIT_POINTS * (thrower.rogueMods?.scoreGainMultiplier || 1)
+          );
+          thrower.score += hitGain;
+          thrower.levelScore += hitGain;
         }
 
         sb.hitX = sb.x;
@@ -1213,12 +1941,19 @@ function skiTick(roomId) {
       for (const p of aliveNow) {
         const d = Math.sqrt((p.x - ski.yeti.x) ** 2 + (p.y - ski.yeti.y) ** 2);
         if (d < 40) {
-          p.wipeoutTimer = SKI_WIPEOUT_TICKS;
-          p.vx = 0;
-          p.vy = SKI_CAMERA_SPEED;
-          p.score = Math.max(0, p.score - SKI_CRASH_PENALTY * 5); // yeti hit = 5x penalty
+          if ((p.remainingYetiShield || 0) > 0) {
+            p.remainingYetiShield -= 1;
+            console.log(`[SKI] ${p.name} consumed Yeti shield`);
+          } else {
+            p.wipeoutTimer = Math.max(8, Math.round(SKI_WIPEOUT_TICKS * (p.rogueMods?.wipeoutMultiplier || 1)));
+            p.vx = 0;
+            p.vy = SKI_CAMERA_SPEED;
+            const yetiPenalty = Math.round(SKI_CRASH_PENALTY * 5 * (p.rogueMods?.crashPenaltyMultiplier || 1));
+            p.score = Math.max(0, p.score - yetiPenalty); // yeti hit = 5x penalty
+            p.levelScore = Math.max(0, p.levelScore - yetiPenalty);
+            console.log(`[SKI] Yeti knocked over ${p.name}! (-${yetiPenalty} pts)`);
+          }
           ski.yetiState = 'fleeing';
-          console.log(`[SKI] Yeti knocked over ${p.name}! (-${SKI_CRASH_PENALTY * 5} pts)`);
           break;
         }
       }
@@ -1237,6 +1972,11 @@ function skiTick(roomId) {
       if (ski.yeti.y < ski.cameraY) ski.yeti.y = ski.cameraY;
       if (ski.yeti.y > ski.cameraY + CANVAS_HEIGHT) ski.yeti.y = ski.cameraY + CANVAS_HEIGHT;
     }
+  }
+
+  if (ski.levelTick >= SKI_LEVEL_DURATION_TICKS && ski.levelNumber < SKI_LEVEL_COUNT) {
+    beginUpgradePhase(room);
+    return;
   }
 
   // Game over: time's up
@@ -1279,6 +2019,8 @@ function skiTick(roomId) {
     snowballs: ski.snowballs.map(sb => ({ x: sb.x, y: sb.y, ownerId: sb.ownerId })),
     yeti: ski.yeti ? { x: ski.yeti.x, y: ski.yeti.y } : null,
     cameraY: ski.cameraY,
+    levelNumber: ski.levelNumber,
+    totalLevels: SKI_LEVEL_COUNT,
     timeRemaining: Math.ceil(timeRemaining / 30), // send as seconds
   });
 }
@@ -1295,6 +2037,17 @@ function endSkiGame(room) {
     type: 'game:ski-over',
     standings,
   });
+
+  playerProgressStorePromise
+    .then(async store => {
+      for (const player of Object.values(room.game.players)) {
+        if (player.id.endsWith('-test')) continue;
+        await store.recordRun(player.name, player.score || 0);
+      }
+    })
+    .catch(error => {
+      console.warn('[ROGUE] Failed to persist run points:', error?.message || error);
+    });
 
   if (room.gameInterval) {
     clearInterval(room.gameInterval);
@@ -1334,7 +2087,7 @@ wss.on('connection', (ws, req) => {
     }, HEARTBEAT_INTERVAL_MS);
   }
 
-  ws.on('message', (data) => {
+  ws.on('message', async (data) => {
     let message;
     try { message = JSON.parse(data.toString()); }
     catch { ws.send(JSON.stringify({ type: 'error', error: 'Invalid JSON' })); return; }
@@ -1394,16 +2147,53 @@ wss.on('connection', (ws, req) => {
 
       // If game exists, add player to it (or re-add on reconnect)
       let joinedAsNewRacer = false;
+      let joinedPlayerRef = null;
       if (room.game && role !== 'host') {
         const player = addPlayerToExistingGame(room, id, username);
         joinedAsNewRacer = !!player;
+        joinedPlayerRef = player;
+      }
+
+      if (joinedPlayerRef && room.game?.gameMode === 'ski') {
+        try {
+          const store = await playerProgressStorePromise;
+          const profile = await store.getOrCreateCharacter(joinedPlayerRef.name);
+          joinedPlayerRef.persistentUnlocks = profile.unlockedUpgradeIds || [];
+          recalcPlayerRogueMods(joinedPlayerRef);
+        } catch (error) {
+          console.warn('[ROGUE] Failed to load profile for join:', error?.message || error);
+        }
       }
 
       if (room.game && room.game.gameMode === 'ski' && room.game.phase === 'playing') {
         // Mid-game ski join/rejoin: ensure controller switches into active race mode.
-        ws.send(JSON.stringify({ type: 'game:ski-start', courseWidth: SKI_COURSE_WIDTH }));
+        ws.send(JSON.stringify({
+          type: 'game:ski-start',
+          courseWidth: SKI_COURSE_WIDTH,
+          levelNumber: room.game.ski?.levelNumber || 1,
+          totalLevels: SKI_LEVEL_COUNT,
+        }));
         if (joinedAsNewRacer) {
           console.log(`[SKI] ${username} joined mid-game with 0 points`);
+        }
+      }
+      if (room.game && room.game.gameMode === 'ski' && room.game.phase === 'upgrade' && role !== 'host') {
+        const player = room.game.players[id];
+        const upgradeState = room.game.ski?.upgrade;
+        if (player && upgradeState) {
+          if (!upgradeState.offersByPlayer[id]) {
+            upgradeState.offersByPlayer[id] = buildUpgradeOptionsForPlayer(player);
+            upgradeState.picks[id] = null;
+          }
+          ws.send(JSON.stringify({
+            type: 'game:upgrade-options',
+            levelNumber: room.game.ski.levelNumber,
+            totalLevels: SKI_LEVEL_COUNT,
+            options: upgradeState.offersByPlayer[id],
+            score: Math.floor(player.score || 0),
+            secondsLeft: Math.max(0, Math.ceil((upgradeState.deadlineAt - Date.now()) / 1000)),
+          }));
+          publishUpgradeStatus(room);
         }
       }
 
@@ -1523,6 +2313,16 @@ wss.on('connection', (ws, req) => {
         }
 
         if (gameMode === 'ski') {
+          const store = await playerProgressStorePromise;
+          for (const player of Object.values(room.game.players)) {
+            if (player.id.endsWith('-test')) continue;
+            const profile = await store.getOrCreateCharacter(player.name);
+            player.persistentUnlocks = profile.unlockedUpgradeIds || [];
+            recalcPlayerRogueMods(player);
+          }
+        }
+
+        if (gameMode === 'ski') {
           // Start ski mode
           startSki(room);
           room.gameInterval = setInterval(() => skiTick(room.id), TICK_INTERVAL);
@@ -1602,8 +2402,10 @@ wss.on('connection', (ws, req) => {
           sdy /= inputMag;
         }
         // Set target velocities directly — physics loop will smoothly lerp toward them
-        skiPlayer.targetVx = sdx * SKI_MAX_LATERAL_SPEED;
-        skiPlayer.targetVy = SKI_CAMERA_SPEED + sdy * SKI_SPEED_VARIANCE;
+        const lateralMax = SKI_MAX_LATERAL_SPEED * (skiPlayer.rogueMods?.lateralMultiplier || 1);
+        const speedVariance = SKI_SPEED_VARIANCE * (skiPlayer.rogueMods?.speedVarianceMultiplier || 1);
+        skiPlayer.targetVx = sdx * lateralMax;
+        skiPlayer.targetVy = SKI_CAMERA_SPEED + sdy * speedVariance;
         break;
       }
 
@@ -1635,9 +2437,43 @@ wss.on('connection', (ws, req) => {
           lifetime: SKI_SNOWBALL_LIFETIME,
         });
 
-        sbPlayer.snowballCooldown = SKI_SNOWBALL_COOLDOWN;
+        const cooldown = Math.round(SKI_SNOWBALL_COOLDOWN * (sbPlayer.rogueMods?.snowballCooldownMultiplier || 1));
+        sbPlayer.snowballCooldown = Math.max(8, cooldown);
         sbPlayer.aimDx = 0;
         sbPlayer.aimDy = 0;
+        break;
+      }
+
+      case 'game:upgrade-pick': {
+        if (!room.game || room.game.gameMode !== 'ski' || room.game.phase !== 'upgrade') break;
+        const upgradeState = room.game.ski?.upgrade;
+        if (!upgradeState) break;
+        const player = room.game.players[user.id] || room.game.players[`${user.id}-test`];
+        if (!player) break;
+        if (upgradeState.picks[player.id]) break;
+
+        const pickedId = String(message.upgradeId || '').trim();
+        const options = upgradeState.offersByPlayer[player.id] || [];
+        const selected = options.find(opt => opt.id === pickedId);
+        if (!selected) {
+          ws.send(JSON.stringify({ type: 'error', error: 'Invalid upgrade selection' }));
+          break;
+        }
+
+        const applied = applyUpgradeSelection(player, selected.id);
+        if (!applied) break;
+        upgradeState.picks[player.id] = { id: selected.id, name: selected.name, auto: false };
+        if (!selected.isUnlocked) {
+          persistUpgradeUnlock(player, selected.id);
+        }
+
+        ws.send(JSON.stringify({
+          type: 'game:upgrade-picked',
+          upgradeId: selected.id,
+          upgradeName: selected.name,
+          auto: false,
+        }));
+        publishUpgradeStatus(room);
         break;
       }
 
@@ -1666,17 +2502,25 @@ wss.on('connection', (ws, req) => {
 
       // ── Sprite ready notification ──
       case 'player:sprite': {
+        const spriteUrl = typeof message.spriteUrl === 'string' ? message.spriteUrl : '';
+        if (!spriteUrl) break;
         // Store at room level so it persists even if game hasn't started
         room.spriteUrls = room.spriteUrls || {};
-        room.spriteUrls[user.id] = message.spriteUrl;
+        room.spriteUrls[user.id] = spriteUrl;
         // Also store on active game player if game is running
         if (room.game && room.game.players[user.id]) {
-          room.game.players[user.id].spriteUrl = message.spriteUrl;
+          room.game.players[user.id].spriteUrl = spriteUrl;
+        }
+        try {
+          const store = await playerProgressStorePromise;
+          await store.setCharacterSprite(user.username, spriteUrl);
+        } catch (error) {
+          console.warn('[ROGUE] Failed to persist character sprite:', error?.message || error);
         }
         broadcastToRoom(room.id, {
           type: 'player:sprite',
           playerId: user.id,
-          spriteUrl: message.spriteUrl,
+          spriteUrl,
         });
         break;
       }

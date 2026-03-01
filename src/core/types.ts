@@ -1,6 +1,6 @@
 // Game state types
 
-export type GamePhase = 'lobby' | 'playing' | 'countdown' | 'results' | 'game_over';
+export type GamePhase = 'lobby' | 'playing' | 'countdown' | 'results' | 'upgrade' | 'game_over';
 
 export interface Player {
   id: string;
