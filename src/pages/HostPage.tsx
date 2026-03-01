@@ -6,7 +6,7 @@ import ScoreboardOverlay from '../components/host/ScoreboardOverlay';
 import JoinQRBadge from '../components/host/JoinQRBadge';
 import AnalogPadInput from '../components/controller/AnalogPadInput';
 import SnowballInput from '../components/controller/SnowballInput';
-import { startMusic, playJumpSound, playCrashSound, playThrowSound } from '../audio/music';
+import { startMusic, playJumpSound, playCrashSound, playThrowSound, playFoodPickupSound, playSnowballHitSound } from '../audio/music';
 import type { SkiState } from '../rendering/skiRenderer';
 
 interface PlayerInfo {
@@ -84,6 +84,12 @@ export default function HostPage({ testMode = false }: Props) {
           if (pp) {
             if (p.trickTimer > 0 && pp.trickTimer === 0) playJumpSound();
             if (p.wipeoutTimer > 0 && pp.wipeoutTimer === 0) playCrashSound();
+            // Detect food pickup: score jumped up without trick/wipeout starting
+            const scoreDelta = p.score - pp.score;
+            if (scoreDelta > 0 && p.trickTimer === pp.trickTimer && p.wipeoutTimer === 0) {
+              if (scoreDelta >= 150) playFoodPickupSound();
+              else if (scoreDelta >= 75) playSnowballHitSound();
+            }
           }
         }
         prevPlayersRef.current = Object.fromEntries(

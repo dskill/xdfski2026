@@ -65,6 +65,10 @@ const SKI_SNOWBALL_COOLDOWN = 60;    // 2 seconds at 30 ticks/sec
 const SKI_SNOWBALL_RADIUS = 15;      // collision radius
 const SKI_SNOWBALL_HIT_POINTS = 75;  // points awarded to thrower on hit
 const SKI_FOOD_POINTS = 150;         // points for collecting food
+// Player sprite is ~512x512 per frame at SKIER_SCALE 0.26 → ~133x133 on screen
+// Use a hitbox slightly smaller than visual for fair gameplay
+const SKI_PLAYER_HB_W = 80;         // player hitbox width (bottom-center anchored)
+const SKI_PLAYER_HB_H = 100;        // player hitbox height
 const CANVAS_HEIGHT = 1080;
 const DEFAULT_SPRITE_URL = '/generated/default-sprite.png';
 
@@ -962,11 +966,11 @@ function generateObstacleBand(ski, y) {
   for (let i = 0; i < count; i++) {
     const roll = rng();
     let type, w, h, subtype;
-    if (roll < 0.25) {
+    if (roll < 0.35) {
       type = 'tree'; w = 90; h = 90;
-    } else if (roll < 0.40) {
-      type = 'rock'; w = 25; h = 25;
     } else if (roll < 0.55) {
+      type = 'rock'; w = 25; h = 25;
+    } else if (roll < 0.80) {
       type = 'food'; w = 90; h = 90;
       subtype = FOOD_TYPES[Math.floor(rng() * FOOD_TYPES.length)];
     } else {
@@ -1055,15 +1059,12 @@ function skiTick(roomId) {
     for (const obs of ski.obstacles) {
       if (Math.abs(obs.y - player.y) > collisionRange) continue;
 
-      // Player hitbox matches rendered sprite bounding box (64px * SKIER_SCALE 0.26 ≈ 17px)
-      // Sprite is drawn bottom-center anchored, so hitbox extends upward from feet
-      const pw = 20, ph = 20;
+      const pw = SKI_PLAYER_HB_W, ph = SKI_PLAYER_HB_H;
       const px = player.x - pw / 2, py = player.y - ph;
       const ox = obs.x - obs.w / 2, oy = obs.y - obs.h / 2;
 
       if (px < ox + obs.w && px + pw > ox && py < oy + obs.h && py + ph > oy) {
         if (obs.type === 'jump') {
-          // Jump: start trick animation, award points
           if (player.trickTimer <= 0) {
             player.trickTimer = SKI_TRICK_TICKS;
             player.score += SKI_TRICK_POINTS;
@@ -1100,20 +1101,26 @@ function skiTick(roomId) {
       const dx = a.x - b.x;
       const dy = a.y - b.y;
       const dist = Math.sqrt(dx * dx + dy * dy);
-      const minDist = 20; // player collision radius (matches sprite size)
+      const minDist = SKI_PLAYER_HB_W + 10; // collision distance based on hitbox
       if (dist < minDist && dist > 0) {
-        // Push apart along collision normal
         const nx = dx / dist;
         const ny = dy / dist;
+        // Hard push apart so they can't overlap
         const overlap = minDist - dist;
         a.x += nx * overlap * 0.5;
         a.y += ny * overlap * 0.5;
         b.x -= nx * overlap * 0.5;
         b.y -= ny * overlap * 0.5;
-        // Bounce velocities
-        const bounceForce = 8;
+        // Override target velocities so lerp doesn't eat the bounce
+        const bounceForce = 20;
+        a.targetVx = a.targetVx + nx * bounceForce;
+        a.targetVy = a.targetVy + ny * bounceForce;
+        b.targetVx = b.targetVx - nx * bounceForce;
+        b.targetVy = b.targetVy - ny * bounceForce;
         a.vx += nx * bounceForce;
+        a.vy += ny * bounceForce;
         b.vx -= nx * bounceForce;
+        b.vy -= ny * bounceForce;
       }
     }
   }
@@ -1139,10 +1146,15 @@ function skiTick(roomId) {
       if (!player.alive || player.id === sb.ownerId) continue;
       if (player.wipeoutTimer > 0) continue;
 
-      const dx = player.x - sb.x;
-      const dy = player.y - sb.y;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-      if (dist < SKI_SNOWBALL_RADIUS + 10) {
+      // Same player bounding box as obstacle collision, expanded by snowball radius
+      const pw = SKI_PLAYER_HB_W + SKI_SNOWBALL_RADIUS * 2;
+      const ph = SKI_PLAYER_HB_H + SKI_SNOWBALL_RADIUS * 2;
+      const px = player.x - pw / 2, py = player.y - ph + SKI_SNOWBALL_RADIUS;
+      // Swept check: current pos, previous pos, midpoint (speed=40 can skip boxes)
+      const prevSbX = sb.x - sb.vx, prevSbY = sb.y - sb.vy;
+      const midX = (sb.x + prevSbX) / 2, midY = (sb.y + prevSbY) / 2;
+      const inAABB = (sx, sy) => sx >= px && sx <= px + pw && sy >= py && sy <= py + ph;
+      if (inAABB(sb.x, sb.y) || inAABB(prevSbX, prevSbY) || inAABB(midX, midY)) {
         // Hit! Wipeout target, award points to thrower
         player.wipeoutTimer = SKI_WIPEOUT_TICKS;
         player.vx = 0;
@@ -1263,7 +1275,7 @@ function skiTick(roomId) {
   broadcastToRoom(roomId, {
     type: 'game:ski-state',
     players: playerStates,
-    obstacles: visibleObstacles.map(o => ({ type: o.type, x: o.x, y: o.y, subtype: o.subtype })),
+    obstacles: visibleObstacles.map(o => ({ type: o.type, x: o.x, y: o.y, w: o.w, h: o.h, subtype: o.subtype })),
     snowballs: ski.snowballs.map(sb => ({ x: sb.x, y: sb.y, ownerId: sb.ownerId })),
     yeti: ski.yeti ? { x: ski.yeti.x, y: ski.yeti.y } : null,
     cameraY: ski.cameraY,

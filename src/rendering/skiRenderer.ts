@@ -23,6 +23,8 @@ export interface SkiObstacle {
   type: 'tree' | 'rock' | 'jump' | 'food';
   x: number;
   y: number;
+  w: number;
+  h: number;
   subtype?: string;
 }
 
@@ -159,6 +161,17 @@ for (let i = 0; i < 200; i++) {
     size: (i % 3) + 1,
   });
 }
+
+// Debug mode: toggle with ?debug in URL hash (e.g. /#/host?debug&mode=test)
+const _hashQuery = window.location.hash.includes('?') ? window.location.hash.split('?')[1] : '';
+let debugHitboxes = new URLSearchParams(_hashQuery).has('debug') || new URLSearchParams(window.location.search).has('debug');
+export function setDebugHitboxes(v: boolean) { debugHitboxes = v; }
+
+// Must match server constants
+const SKI_PLAYER_HB_W = 80;
+const SKI_PLAYER_HB_H = 100;
+const SKI_SNOWBALL_RADIUS = 15;
+const SKI_PLAYER_BOUNCE_DIST = SKI_PLAYER_HB_W + 10;
 
 export function renderSkiFrame(
   ctx: CanvasRenderingContext2D,
@@ -334,6 +347,72 @@ export function renderSkiFrame(
     if (yetiScreenY > -100 && yetiScreenY < h + 100) {
       drawYeti(ctx, yetiScreenX, yetiScreenY);
     }
+  }
+
+  // ── Debug hitboxes ──
+  if (debugHitboxes) {
+    ctx.lineWidth = 2;
+
+    // Obstacle hitboxes
+    for (const obs of obstacles) {
+      const sx = obs.x;
+      const sy = obs.y - cameraY;
+      if (sy < -200 || sy > h + 200) continue;
+      const ox = sx - obs.w / 2, oy = sy - obs.h / 2;
+      ctx.strokeStyle = obs.type === 'food' ? 'rgba(0,255,0,0.8)' :
+                        obs.type === 'jump' ? 'rgba(0,150,255,0.8)' :
+                        'rgba(255,0,0,0.8)';
+      ctx.strokeRect(ox, oy, obs.w, obs.h);
+      ctx.fillStyle = ctx.strokeStyle.replace('0.8', '0.15');
+      ctx.fillRect(ox, oy, obs.w, obs.h);
+    }
+
+    // Player hitboxes
+    for (const player of playerList) {
+      const sx = player.x;
+      const sy = player.y - cameraY;
+      if (sy < -100 || sy > h + 100) continue;
+      // Obstacle collision box (cyan)
+      const px = sx - SKI_PLAYER_HB_W / 2, py = sy - SKI_PLAYER_HB_H;
+      ctx.strokeStyle = 'rgba(0,255,255,0.9)';
+      ctx.strokeRect(px, py, SKI_PLAYER_HB_W, SKI_PLAYER_HB_H);
+      // Snowball hit box (yellow, expanded by snowball radius)
+      const sbw = SKI_PLAYER_HB_W + SKI_SNOWBALL_RADIUS * 2;
+      const sbh = SKI_PLAYER_HB_H + SKI_SNOWBALL_RADIUS * 2;
+      ctx.strokeStyle = 'rgba(255,255,0,0.5)';
+      ctx.setLineDash([4, 4]);
+      ctx.strokeRect(sx - sbw / 2, sy - sbh + SKI_SNOWBALL_RADIUS, sbw, sbh);
+      ctx.setLineDash([]);
+      // Player-player bounce radius (magenta circle)
+      ctx.strokeStyle = 'rgba(255,0,255,0.4)';
+      ctx.beginPath();
+      ctx.arc(sx, sy, SKI_PLAYER_BOUNCE_DIST / 2, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Snowball positions
+    if (snowballs) {
+      for (const sb of snowballs) {
+        const sx = sb.x;
+        const sy = sb.y - cameraY;
+        ctx.strokeStyle = 'rgba(255,165,0,0.8)';
+        ctx.beginPath();
+        ctx.arc(sx, sy, SKI_SNOWBALL_RADIUS, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    // Legend
+    ctx.fillStyle = 'rgba(0,0,0,0.7)';
+    ctx.fillRect(8, h - 120, 260, 112);
+    ctx.font = '12px monospace';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'cyan'; ctx.fillText('--- Player hitbox (obstacle)', 16, h - 100);
+    ctx.fillStyle = 'yellow'; ctx.fillText('- - Snowball hit zone', 16, h - 82);
+    ctx.fillStyle = 'magenta'; ctx.fillText('( ) Bounce radius', 16, h - 64);
+    ctx.fillStyle = 'red'; ctx.fillText('--- Obstacle (tree/rock)', 16, h - 46);
+    ctx.fillStyle = 'lime'; ctx.fillText('--- Food pickup', 16, h - 28);
+    ctx.fillStyle = '#4af'; ctx.fillText('--- Jump', 16, h - 10);
   }
 
   // ── HUD ──

@@ -293,6 +293,40 @@ export function playThrowSound() {
   setTimeout(() => { whoosh.dispose(); pew.dispose(); }, 1000);
 }
 
+// Food pickup: cheerful coin-collect chime
+export function playFoodPickupSound() {
+  if (!started) return;
+  const chime = new Tone.Synth({
+    oscillator: { type: 'triangle' },
+    envelope: { attack: 0.005, decay: 0.12, sustain: 0, release: 0.15 },
+    volume: -8,
+  }).connect(reverb!);
+  const now = Tone.now();
+  chime.triggerAttackRelease('E5', '32n', now);
+  chime.triggerAttackRelease('A5', '16n', now + 0.07);
+  setTimeout(() => chime.dispose(), 1000);
+}
+
+// Snowball hit confirmation: crunchy impact pop
+export function playSnowballHitSound() {
+  if (!started) return;
+  const pop = new Tone.MembraneSynth({
+    pitchDecay: 0.03,
+    octaves: 3,
+    oscillator: { type: 'sine' },
+    envelope: { attack: 0.001, decay: 0.1, sustain: 0, release: 0.05 },
+    volume: -6,
+  }).connect(reverb!);
+  const crunch = new Tone.NoiseSynth({
+    noise: { type: 'white' },
+    envelope: { attack: 0.001, decay: 0.06, sustain: 0, release: 0.03 },
+    volume: -12,
+  }).connect(reverb!);
+  pop.triggerAttackRelease('E2', '32n');
+  crunch.triggerAttackRelease('32n');
+  setTimeout(() => { pop.dispose(); crunch.dispose(); }, 1000);
+}
+
 // Wipeout: extended crash + descending tone
 export function playWipeoutSound() {
   if (!started) return;
