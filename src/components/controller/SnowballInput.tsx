@@ -3,33 +3,28 @@ import { useRef, useState, useCallback, useEffect } from 'react';
 interface Props {
   onThrow: (dx: number, dy: number) => void;
   onAim?: (dx: number, dy: number) => void;
-  cooldownMs?: number; // auto-fire interval in ms
+  cooldownMs?: number;
 }
 
 const RETRO = "'Press Start 2P', monospace";
-const DEADZONE = 15; // px from center before registering direction
+const DEADZONE = 15;
 const DEFAULT_COOLDOWN = 2000;
 
 export default function SnowballInput({ onThrow, onAim, cooldownMs = DEFAULT_COOLDOWN }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [aimDir, setAimDir] = useState<{ dx: number; dy: number } | null>(null);
+  const touchIdRef = useRef<number | null>(null); // claimed touch identifier
   const startRef = useRef<{ x: number; y: number } | null>(null);
   const currentRef = useRef<{ x: number; y: number } | null>(null);
   const aimRef = useRef<{ dx: number; dy: number } | null>(null);
   const lastFireRef = useRef(0);
   const fireIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [cooldownPct, setCooldownPct] = useState(100);
+  // For rendering — need state versions of start/current
+  const [startPos, setStartPos] = useState<{ x: number; y: number } | null>(null);
+  const [currentPos, setCurrentPos] = useState<{ x: number; y: number } | null>(null);
 
-  const getPos = (e: React.TouchEvent | React.MouseEvent | TouchEvent | MouseEvent) => {
-    const rect = containerRef.current?.getBoundingClientRect();
-    if (!rect) return { x: 0, y: 0 };
-    if ('touches' in e) {
-      const pointer = (e as TouchEvent).touches[0] || (e as TouchEvent).changedTouches[0];
-      return { x: pointer.clientX - rect.left, y: pointer.clientY - rect.top };
-    }
-    const mouseEvent = e as MouseEvent;
-    return { x: mouseEvent.clientX - rect.left, y: mouseEvent.clientY - rect.top };
-  };
+  const getRect = () => containerRef.current?.getBoundingClientRect();
 
   const tryFire = useCallback(() => {
     const aim = aimRef.current;
@@ -62,7 +57,6 @@ export default function SnowballInput({ onThrow, onAim, cooldownMs = DEFAULT_COO
     if (fireIntervalRef.current) return;
     fireIntervalRef.current = setInterval(() => {
       tryFire();
-      // Update cooldown display
       const elapsed = Date.now() - lastFireRef.current;
       setCooldownPct(Math.min(100, (elapsed / cooldownMs) * 100));
     }, 50);
@@ -76,42 +70,89 @@ export default function SnowballInput({ onThrow, onAim, cooldownMs = DEFAULT_COO
     setCooldownPct(100);
   }, []);
 
-  const onStart = useCallback((e: React.TouchEvent | React.MouseEvent) => {
-    e.preventDefault();
-    const pos = getPos(e);
-    startRef.current = pos;
-    currentRef.current = pos;
-    startAutoFire();
-  }, [startAutoFire]);
-
-  const onMove = useCallback((e: React.TouchEvent | React.MouseEvent) => {
-    e.preventDefault();
-    if (!startRef.current) return;
-    const pos = getPos(e);
-    currentRef.current = pos;
-    updateAim(startRef.current, pos);
-  }, [updateAim]);
-
-  const onEnd = useCallback(() => {
+  const clearState = useCallback(() => {
+    touchIdRef.current = null;
     startRef.current = null;
     currentRef.current = null;
     aimRef.current = null;
     setAimDir(null);
+    setStartPos(null);
+    setCurrentPos(null);
     stopAutoFire();
     if (onAim) onAim(0, 0);
   }, [stopAutoFire, onAim]);
 
-  // Window-level mouse listeners
+  const onTouchStart = useCallback((e: React.TouchEvent) => {
+    e.preventDefault();
+    if (touchIdRef.current !== null) return; // already tracking a touch
+    const rect = getRect();
+    if (!rect) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      const pos = { x: t.clientX - rect.left, y: t.clientY - rect.top };
+      touchIdRef.current = t.identifier;
+      startRef.current = pos;
+      currentRef.current = pos;
+      setStartPos(pos);
+      setCurrentPos(pos);
+      startAutoFire();
+      break;
+    }
+  }, [startAutoFire]);
+
+  const onTouchMove = useCallback((e: React.TouchEvent) => {
+    e.preventDefault();
+    if (touchIdRef.current === null || !startRef.current) return;
+    const rect = getRect();
+    if (!rect) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier !== touchIdRef.current) continue;
+      const pos = { x: t.clientX - rect.left, y: t.clientY - rect.top };
+      currentRef.current = pos;
+      setCurrentPos(pos);
+      updateAim(startRef.current, pos);
+      break;
+    }
+  }, [updateAim]);
+
+  const onTouchEnd = useCallback((e: React.TouchEvent) => {
+    e.preventDefault();
+    if (touchIdRef.current === null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier !== touchIdRef.current) continue;
+      clearState();
+      break;
+    }
+  }, [clearState]);
+
+  // Mouse fallback (desktop testing)
+  const onMouseDown = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    const rect = getRect();
+    if (!rect) return;
+    const pos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    touchIdRef.current = -1; // sentinel for mouse
+    startRef.current = pos;
+    currentRef.current = pos;
+    setStartPos(pos);
+    setCurrentPos(pos);
+    startAutoFire();
+  }, [startAutoFire]);
+
   useEffect(() => {
     const onWindowMouseMove = (e: MouseEvent) => {
-      if (!startRef.current) return;
-      const pos = getPos(e);
+      if (touchIdRef.current !== -1 || !startRef.current) return;
+      const rect = getRect();
+      if (!rect) return;
+      const pos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
       currentRef.current = pos;
+      setCurrentPos(pos);
       updateAim(startRef.current, pos);
     };
     const onWindowMouseUp = () => {
-      if (!startRef.current) return;
-      onEnd();
+      if (touchIdRef.current !== -1) return;
+      clearState();
     };
     window.addEventListener('mousemove', onWindowMouseMove);
     window.addEventListener('mouseup', onWindowMouseUp);
@@ -119,9 +160,8 @@ export default function SnowballInput({ onThrow, onAim, cooldownMs = DEFAULT_COO
       window.removeEventListener('mousemove', onWindowMouseMove);
       window.removeEventListener('mouseup', onWindowMouseUp);
     };
-  }, [onEnd, updateAim]);
+  }, [clearState, updateAim]);
 
-  // Cleanup on unmount
   useEffect(() => {
     return () => stopAutoFire();
   }, [stopAutoFire]);
@@ -139,17 +179,16 @@ export default function SnowballInput({ onThrow, onAim, cooldownMs = DEFAULT_COO
         borderRadius: '4px',
         imageRendering: 'pixelated',
       }}
-      onTouchStart={onStart}
-      onTouchMove={onMove}
-      onTouchEnd={onEnd}
-      onTouchCancel={onEnd}
-      onMouseDown={onStart}
+      onTouchStart={onTouchStart}
+      onTouchMove={onTouchMove}
+      onTouchEnd={onTouchEnd}
+      onTouchCancel={onTouchEnd}
+      onMouseDown={onMouseDown}
     >
-      {/* Center crosshair + direction indicator */}
+      {/* Center crosshair + label */}
       <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-        {!startRef.current ? (
+        {!startPos && (
           <div className="flex flex-col items-center gap-2">
-            {/* Crosshair icon */}
             <svg className="w-10 h-10" viewBox="0 0 40 40">
               <rect x="18" y="8" width="4" height="10" fill="rgba(255,255,255,0.2)" shapeRendering="crispEdges" />
               <rect x="18" y="22" width="4" height="10" fill="rgba(255,255,255,0.2)" shapeRendering="crispEdges" />
@@ -165,37 +204,34 @@ export default function SnowballInput({ onThrow, onAim, cooldownMs = DEFAULT_COO
               AIM + AUTO FIRE
             </p>
           </div>
-        ) : null}
+        )}
       </div>
 
       {/* Active aiming visualization */}
-      {startRef.current && currentRef.current && (
+      {startPos && currentPos && (
         <svg className="absolute inset-0 w-full h-full pointer-events-none">
-          {/* Origin dot */}
           <rect
-            x={(startRef.current?.x ?? 0) - 5}
-            y={(startRef.current?.y ?? 0) - 5}
+            x={startPos.x - 5}
+            y={startPos.y - 5}
             width="10"
             height="10"
             fill="rgba(255,255,255,0.2)"
             shapeRendering="crispEdges"
           />
-          {/* Direction line */}
-          {active && (
+          {active && aimDir && (
             <line
-              x1={startRef.current?.x ?? 0}
-              y1={startRef.current?.y ?? 0}
-              x2={(startRef.current?.x ?? 0) + (aimDir?.dx ?? 0) * 50}
-              y2={(startRef.current?.y ?? 0) + (aimDir?.dy ?? 0) * 50}
+              x1={startPos.x}
+              y1={startPos.y}
+              x2={startPos.x + aimDir.dx * 50}
+              y2={startPos.y + aimDir.dy * 50}
               stroke={ready ? '#4ECDC4' : 'rgba(255,255,255,0.3)'}
               strokeWidth="4"
               shapeRendering="crispEdges"
             />
           )}
-          {/* Touch point */}
           <rect
-            x={(currentRef.current?.x ?? 0) - 7}
-            y={(currentRef.current?.y ?? 0) - 7}
+            x={currentPos.x - 7}
+            y={currentPos.y - 7}
             width="14"
             height="14"
             fill={active ? (ready ? '#4ECDC4' : 'rgba(255,255,255,0.4)') : 'rgba(255,255,255,0.2)'}
@@ -205,8 +241,8 @@ export default function SnowballInput({ onThrow, onAim, cooldownMs = DEFAULT_COO
         </svg>
       )}
 
-      {/* Cooldown bar at bottom */}
-      {startRef.current && active && !ready && (
+      {/* Cooldown bar */}
+      {startPos && active && !ready && (
         <div className="absolute bottom-2 left-1/2 -translate-x-1/2" style={{ width: '60%' }}>
           <div style={{
             height: '6px',

@@ -5,11 +5,11 @@ interface Props {
 }
 
 interface DragState {
+  touchId: number; // claimed touch identifier
   startX: number;
   startY: number;
   currentX: number;
   currentY: number;
-  active: boolean;
 }
 
 const RETRO = "'Press Start 2P', monospace";
@@ -21,18 +21,7 @@ export default function AnalogPadInput({ onInput }: Props) {
   const onInputRef = useRef(onInput);
   onInputRef.current = onInput;
 
-  const getPos = (e: React.TouchEvent | React.MouseEvent | TouchEvent | MouseEvent) => {
-    const rect = containerRef.current?.getBoundingClientRect();
-    if (!rect) return { x: 0, y: 0 };
-
-    if ('touches' in e) {
-      const pointer = e.touches[0];
-      return { x: pointer.clientX - rect.left, y: pointer.clientY - rect.top };
-    }
-
-    const mouseEvent = e as MouseEvent;
-    return { x: mouseEvent.clientX - rect.left, y: mouseEvent.clientY - rect.top };
-  };
+  const getRect = () => containerRef.current?.getBoundingClientRect();
 
   const report = useCallback((nextX: number, nextY: number, startX: number, startY: number) => {
     const dx = nextX - startX;
@@ -43,55 +32,97 @@ export default function AnalogPadInput({ onInput }: Props) {
     onInputRef.current(x, y, mag / 120);
   }, []);
 
-  const onStart = useCallback((e: React.TouchEvent | React.MouseEvent) => {
+  const onTouchStart = useCallback((e: React.TouchEvent) => {
     e.preventDefault();
-    const pos = getPos(e);
-    const state = { startX: pos.x, startY: pos.y, currentX: pos.x, currentY: pos.y, active: true };
-    setDrag(state);
-    dragRef.current = state;
-    onInputRef.current(0, 0, 0);
+    // Only claim a touch if we don't already have one
+    if (dragRef.current) return;
+    const rect = getRect();
+    if (!rect) return;
+    // Claim the first new touch that started in our area
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      const state: DragState = {
+        touchId: t.identifier,
+        startX: t.clientX - rect.left,
+        startY: t.clientY - rect.top,
+        currentX: t.clientX - rect.left,
+        currentY: t.clientY - rect.top,
+      };
+      dragRef.current = state;
+      setDrag(state);
+      onInputRef.current(0, 0, 0);
+      break;
+    }
   }, []);
 
   const onTouchMove = useCallback((e: React.TouchEvent) => {
     e.preventDefault();
-    setDrag((prev) => {
-      if (!prev?.active) return prev;
-      const pos = getPos(e);
-      report(pos.x, pos.y, prev.startX, prev.startY);
-      const next = { ...prev, currentX: pos.x, currentY: pos.y };
+    const prev = dragRef.current;
+    if (!prev) return;
+    const rect = getRect();
+    if (!rect) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier !== prev.touchId) continue;
+      const cx = t.clientX - rect.left;
+      const cy = t.clientY - rect.top;
+      report(cx, cy, prev.startX, prev.startY);
+      const next = { ...prev, currentX: cx, currentY: cy };
       dragRef.current = next;
-      return next;
-    });
+      setDrag(next);
+      break;
+    }
   }, [report]);
 
-  const onEnd = useCallback(() => {
-    setDrag((prev) => {
-      if (!prev?.active) return prev;
+  const onTouchEnd = useCallback((e: React.TouchEvent) => {
+    e.preventDefault();
+    const prev = dragRef.current;
+    if (!prev) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier !== prev.touchId) continue;
       onInputRef.current(0, 0, 0);
       dragRef.current = null;
-      return null;
-    });
+      setDrag(null);
+      break;
+    }
   }, []);
 
-  // Window-level mouse listeners so dragging outside the pad still tracks
+  // Mouse fallback (desktop testing)
+  const onMouseDown = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    const rect = getRect();
+    if (!rect) return;
+    const state: DragState = {
+      touchId: -1,
+      startX: e.clientX - rect.left,
+      startY: e.clientY - rect.top,
+      currentX: e.clientX - rect.left,
+      currentY: e.clientY - rect.top,
+    };
+    dragRef.current = state;
+    setDrag(state);
+    onInputRef.current(0, 0, 0);
+  }, []);
+
   useEffect(() => {
     const onWindowMouseMove = (e: MouseEvent) => {
       const prev = dragRef.current;
-      if (!prev?.active) return;
-      const pos = getPos(e);
-      report(pos.x, pos.y, prev.startX, prev.startY);
-      const next = { ...prev, currentX: pos.x, currentY: pos.y };
+      if (!prev || prev.touchId !== -1) return;
+      const rect = getRect();
+      if (!rect) return;
+      const cx = e.clientX - rect.left;
+      const cy = e.clientY - rect.top;
+      report(cx, cy, prev.startX, prev.startY);
+      const next = { ...prev, currentX: cx, currentY: cy };
       dragRef.current = next;
       setDrag(next);
     };
-
     const onWindowMouseUp = () => {
-      if (!dragRef.current?.active) return;
+      if (!dragRef.current || dragRef.current.touchId !== -1) return;
       onInputRef.current(0, 0, 0);
       dragRef.current = null;
       setDrag(null);
     };
-
     window.addEventListener('mousemove', onWindowMouseMove);
     window.addEventListener('mouseup', onWindowMouseUp);
     return () => {
@@ -100,15 +131,13 @@ export default function AnalogPadInput({ onInput }: Props) {
     };
   }, [report]);
 
-  const activeX = drag?.active ? drag.currentX : drag?.startX;
-  const activeY = drag?.active ? drag.currentY : drag?.startY;
   const centerX = drag ? drag.startX : 0;
   const centerY = drag ? drag.startY : 0;
-  const mag = drag && activeX !== undefined && activeY !== undefined
-    ? Math.min(120, Math.hypot(activeX - centerX, activeY - centerY))
-    : 0;
+  const activeX = drag ? drag.currentX : 0;
+  const activeY = drag ? drag.currentY : 0;
+  const mag = drag ? Math.min(120, Math.hypot(activeX - centerX, activeY - centerY)) : 0;
   const ratio = drag ? Math.min(1, mag / 120) : 0;
-  const angle = drag && mag > 1 ? Math.atan2(activeY! - centerY, activeX! - centerX) : 0;
+  const angle = drag && mag > 1 ? Math.atan2(activeY - centerY, activeX - centerX) : 0;
   const thumbX = drag ? centerX + Math.cos(angle) * mag : 0;
   const thumbY = drag ? centerY + Math.sin(angle) * mag : 0;
   const powerColor = ratio < 0.4 ? '#4ECDC4' : ratio < 0.75 ? '#FFEAA7' : '#FF6B6B';
@@ -123,19 +152,17 @@ export default function AnalogPadInput({ onInput }: Props) {
         borderRadius: '4px',
         imageRendering: 'pixelated',
       }}
-      onTouchStart={onStart}
+      onTouchStart={onTouchStart}
       onTouchMove={onTouchMove}
-      onTouchEnd={onEnd}
-      onTouchCancel={onEnd}
-      onMouseDown={onStart}
+      onTouchEnd={onTouchEnd}
+      onTouchCancel={onTouchEnd}
+      onMouseDown={onMouseDown}
     >
       {/* Retro D-pad guide */}
       <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
         <svg className="w-48 h-48 opacity-40" viewBox="0 0 100 100">
-          {/* Pixelated crosshair */}
           <rect x="42" y="8" width="16" height="84" fill="rgba(255,255,255,0.2)" rx="1" />
           <rect x="8" y="42" width="84" height="16" fill="rgba(255,255,255,0.2)" rx="1" />
-          {/* Arrow indicators */}
           <polygon points="50,12 44,22 56,22" fill="rgba(255,255,255,0.3)" />
           <polygon points="50,88 44,78 56,78" fill="rgba(255,255,255,0.3)" />
           <polygon points="12,50 22,44 22,56" fill="rgba(255,255,255,0.3)" />
@@ -153,9 +180,8 @@ export default function AnalogPadInput({ onInput }: Props) {
       )}
 
       <svg className="absolute inset-0 w-full h-full pointer-events-none">
-        {drag?.active && (
+        {drag && (
           <>
-            {/* Pixelated drag line */}
             <line
               x1={centerX}
               y1={centerY}
@@ -166,7 +192,6 @@ export default function AnalogPadInput({ onInput }: Props) {
               strokeDasharray="4,4"
               shapeRendering="crispEdges"
             />
-            {/* Thumb — retro square */}
             <rect
               x={thumbX - 12}
               y={thumbY - 12}
@@ -179,7 +204,6 @@ export default function AnalogPadInput({ onInput }: Props) {
               strokeWidth="2"
               shapeRendering="crispEdges"
             />
-            {/* Inner pixel dot */}
             <rect
               x={thumbX - 4}
               y={thumbY - 4}
@@ -193,8 +217,7 @@ export default function AnalogPadInput({ onInput }: Props) {
         )}
       </svg>
 
-      {/* Retro power readout */}
-      {drag?.active && (
+      {drag && (
         <div className="absolute bottom-3 left-1/2 -translate-x-1/2">
           <p style={{
             fontFamily: RETRO,

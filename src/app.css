@@ -17,4 +17,10 @@ html, body, #root {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   -webkit-user-select: none;
   user-select: none;
+  /* Prevent all mobile scroll/zoom/bounce */
+  touch-action: none;
+  overscroll-behavior: none;
+  -webkit-overflow-scrolling: auto;
+  position: fixed;
+  inset: 0;
 }

@@ -106,8 +106,6 @@ export default function ControllerPage({ roomCode }: Props) {
     send({ type: 'game:ski-aim', dx, dy });
   }, [send]);
 
-  const canShoot = status === 'playing' && skiAlive && skiWipeout === 0;
-
   const joinUrl = `${window.location.origin}/#/join/${roomCode}`;
 
   const handleInvite = async () => {
@@ -169,28 +167,15 @@ export default function ControllerPage({ roomCode }: Props) {
         </div>
       )}
 
-      {/* Stacked input: Snowball throw on top, Movement pad on bottom */}
+      {/* Stacked input: Snowball throw on top, Movement pad on bottom — always visible */}
       {(status === 'playing' || status === 'eliminated') && (
         <div className="flex-1 flex flex-col">
-          {canShoot ? (
-            <>
-              <div className="flex-1">
-                <SnowballInput onThrow={handleSnowball} onAim={handleAim} />
-              </div>
-              <div className="flex-1">
-                <AnalogPadInput onInput={handleAnalog} />
-              </div>
-            </>
-          ) : (
-            <div className="flex items-center justify-center h-full">
-              {status === 'playing' && skiWipeout > 0 && (
-                <p className="text-white/30" style={{ fontSize: '10px' }}>RECOVERING...</p>
-              )}
-              {status === 'eliminated' && (
-                <p className="text-white/30" style={{ fontSize: '10px' }}>SPECTATING...</p>
-              )}
-            </div>
-          )}
+          <div className="flex-1">
+            <SnowballInput onThrow={handleSnowball} onAim={handleAim} />
+          </div>
+          <div className="flex-1">
+            <AnalogPadInput onInput={handleAnalog} />
+          </div>
         </div>
       )}
     </div>
