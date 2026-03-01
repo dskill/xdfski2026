@@ -93,7 +93,7 @@ const ROGUE_UPGRADES = [
     id: 'edge-control',
     name: 'Edge Control',
     rarity: 'common',
-    unlockScore: 0,
+    cost: 500,
     description: 'Sharper turns. +20% lateral control.',
     effects: { lateralPct: 0.2 },
   },
@@ -101,7 +101,7 @@ const ROGUE_UPGRADES = [
     id: 'powder-thrusters',
     name: 'Powder Thrusters',
     rarity: 'common',
-    unlockScore: 350,
+    cost: 700,
     description: 'Carry speed through the downhill. +18% speed variance.',
     effects: { variancePct: 0.18 },
   },
@@ -109,7 +109,7 @@ const ROGUE_UPGRADES = [
     id: 'quick-pack',
     name: 'Quick Pack',
     rarity: 'common',
-    unlockScore: 500,
+    cost: 800,
     description: 'Throw more often. -25% snowball cooldown.',
     effects: { snowballCooldownPct: -0.25 },
   },
@@ -117,7 +117,7 @@ const ROGUE_UPGRADES = [
     id: 'trick-fever',
     name: 'Trick Fever',
     rarity: 'uncommon',
-    unlockScore: 750,
+    cost: 1100,
     description: 'Jumps get juiced. +50% trick points.',
     effects: { trickPointsPct: 0.5 },
   },
@@ -125,7 +125,7 @@ const ROGUE_UPGRADES = [
     id: 'snack-magnet',
     name: 'Snack Magnet',
     rarity: 'uncommon',
-    unlockScore: 900,
+    cost: 1200,
     description: 'Easier food pickups. +30% pickup range.',
     effects: { pickupRadiusPct: 0.3 },
   },
@@ -133,7 +133,7 @@ const ROGUE_UPGRADES = [
     id: 'impact-foam',
     name: 'Impact Foam',
     rarity: 'uncommon',
-    unlockScore: 1000,
+    cost: 1300,
     description: 'Less pain on crashes. -35% crash penalty and wipeout time.',
     effects: { crashPenaltyPct: -0.35, wipeoutPct: -0.35 },
   },
@@ -141,7 +141,7 @@ const ROGUE_UPGRADES = [
     id: 'blizzard-core',
     name: 'Blizzard Core',
     rarity: 'rare',
-    unlockScore: 1400,
+    cost: 1700,
     description: 'All scoring is stronger. +22% score gain.',
     effects: { scoreGainPct: 0.22 },
   },
@@ -149,7 +149,7 @@ const ROGUE_UPGRADES = [
     id: 'ice-rails',
     name: 'Ice Rails',
     rarity: 'rare',
-    unlockScore: 1600,
+    cost: 1900,
     description: 'Unstoppable carving. +35% lateral, +20% speed variance.',
     effects: { lateralPct: 0.35, variancePct: 0.2 },
   },
@@ -157,7 +157,7 @@ const ROGUE_UPGRADES = [
     id: 'yeti-insurance',
     name: 'Yeti Insurance',
     rarity: 'rare',
-    unlockScore: 1800,
+    cost: 2100,
     description: 'First Yeti hit is absorbed this race.',
     effects: { yetiShieldCharges: 1 },
   },
@@ -739,12 +739,75 @@ async function createPlayerProgressStore() {
     return true;
   }
 
+  async function purchaseUpgrade(rawName, upgradeId) {
+    const profile = await getOrCreateCharacter(rawName);
+    const def = UPGRADE_MAP[upgradeId];
+    if (!def) return { ok: false, reason: 'invalid_upgrade' };
+    if (profile.unlockedUpgradeIds.includes(upgradeId)) return { ok: false, reason: 'already_owned' };
+    const cost = Math.max(0, Number(def.cost) || 0);
+    if ((profile.lifetimePoints || 0) < cost) return { ok: false, reason: 'not_enough_points' };
+
+    if (!useJsonFallback && pgClient) {
+      await pgClient.query('BEGIN');
+      try {
+        const current = await pgClient.query(
+          `SELECT lifetime_points FROM rogue_players WHERE name = $1 FOR UPDATE`,
+          [profile.name]
+        );
+        const points = current.rows[0]?.lifetime_points || 0;
+        if (points < cost) {
+          await pgClient.query('ROLLBACK');
+          return { ok: false, reason: 'not_enough_points' };
+        }
+        await pgClient.query(
+          `UPDATE rogue_players
+           SET lifetime_points = lifetime_points - $2,
+               updated_at = NOW()
+           WHERE name = $1`,
+          [profile.name, cost]
+        );
+        await pgClient.query(
+          `INSERT INTO rogue_player_unlocks (player_name, upgrade_id)
+           VALUES ($1, $2)
+           ON CONFLICT (player_name, upgrade_id) DO NOTHING`,
+          [profile.name, upgradeId]
+        );
+        await pgClient.query('COMMIT');
+        const updated = await getOrCreateCharacter(profile.name);
+        return { ok: true, profile: updated };
+      } catch (error) {
+        await pgClient.query('ROLLBACK');
+        throw error;
+      }
+    }
+
+    const data = await readFallback();
+    const player = data.players[profile.name] || {
+      name: profile.name,
+      lifetimePoints: 0,
+      runsPlayed: 0,
+      spriteUrl: null,
+      unlockedUpgradeIds: [],
+      updatedAt: Date.now(),
+    };
+    player.unlockedUpgradeIds = Array.isArray(player.unlockedUpgradeIds) ? player.unlockedUpgradeIds : [];
+    if (player.unlockedUpgradeIds.includes(upgradeId)) return { ok: false, reason: 'already_owned' };
+    if ((player.lifetimePoints || 0) < cost) return { ok: false, reason: 'not_enough_points' };
+    player.lifetimePoints -= cost;
+    player.unlockedUpgradeIds.push(upgradeId);
+    player.updatedAt = Date.now();
+    data.players[profile.name] = player;
+    await writeFallback(data);
+    return { ok: true, profile: await getOrCreateCharacter(profile.name) };
+  }
+
   return {
     getOrCreateCharacter,
     listCharacters,
     unlockUpgrade,
     recordRun,
     setCharacterSprite,
+    purchaseUpgrade,
   };
 }
 
@@ -1043,6 +1106,20 @@ function cleanupRoom(roomId) {
   }
 }
 
+function pickCaptainId(room) {
+  for (const [pid, pws] of room.participants) {
+    if (pws.role !== 'host') return pid;
+  }
+  return null;
+}
+
+function refreshCaptain(room) {
+  const nextCaptain = pickCaptainId(room);
+  if (room.captainId === nextCaptain) return;
+  room.captainId = nextCaptain;
+  broadcastToRoom(room.id, { type: 'room:captain', captainId: nextCaptain });
+}
+
 function isConnectedRacePlayer(room, playerId) {
   return room.participants.has(playerId) || playerId.endsWith('-test');
 }
@@ -1072,6 +1149,7 @@ function scheduleDisconnectRemoval(room, user) {
     latestRoom.pendingDisconnects?.delete(user.id);
     if (latestRoom.participants.has(user.id)) return;
     removePlayerFromGame(latestRoom, user.id, 'disconnect-timeout');
+    refreshCaptain(latestRoom);
     broadcastToRoom(user.roomId, { type: 'player:left', playerId: user.id, playerName: user.username });
     cleanupRoom(user.roomId);
   }, DISCONNECT_GRACE_MS);
@@ -1127,6 +1205,36 @@ function addPlayerToExistingGame(room, id, username) {
   return player;
 }
 
+function buildShopState(profile) {
+  const owned = new Set(profile.unlockedUpgradeIds || []);
+  return {
+    lifetimePoints: profile.lifetimePoints || 0,
+    upgrades: ROGUE_UPGRADES.map(upgrade => {
+      const cost = Math.max(0, Number(upgrade.cost) || 0);
+      const isOwned = owned.has(upgrade.id);
+      return {
+        id: upgrade.id,
+        name: upgrade.name,
+        rarity: upgrade.rarity,
+        description: upgrade.description,
+        cost,
+        owned: isOwned,
+        affordable: !isOwned && (profile.lifetimePoints || 0) >= cost,
+      };
+    }),
+  };
+}
+
+async function sendShopStateToPlayer(room, player) {
+  if (!player || player.id.endsWith('-test')) return;
+  const store = await playerProgressStorePromise;
+  const profile = await store.getOrCreateCharacter(player.name);
+  sendTo(room.id, player.id, {
+    type: 'game:shop',
+    ...buildShopState(profile),
+  });
+}
+
 // ─── Game Logic ───
 
 function getDefaultRogueMods() {
@@ -1146,11 +1254,10 @@ function getDefaultRogueMods() {
 
 function recalcPlayerRogueMods(player) {
   const mods = getDefaultRogueMods();
-  const stacks = player.runUpgradeStacks || {};
+  const owned = Array.isArray(player.persistentUnlocks) ? player.persistentUnlocks : [];
 
-  for (const [upgradeId, countRaw] of Object.entries(stacks)) {
-    const count = Math.max(0, Number(countRaw) || 0);
-    if (count <= 0) continue;
+  for (const upgradeId of owned) {
+    const count = 1;
     const def = UPGRADE_MAP[upgradeId];
     if (!def) continue;
     const e = def.effects || {};
@@ -1223,6 +1330,22 @@ function buildUpgradeOptionsForPlayer(player) {
     unlockScore: upgrade.unlockScore,
     isUnlocked: unlocked.has(upgrade.id),
   }));
+}
+
+function getPlayerUpgradeSummary(player) {
+  const stacks = player.runUpgradeStacks || {};
+  return Object.entries(stacks)
+    .filter(([, count]) => (Number(count) || 0) > 0)
+    .map(([upgradeId, count]) => {
+      const def = UPGRADE_MAP[upgradeId];
+      return {
+        id: upgradeId,
+        name: def?.name || upgradeId,
+        rarity: def?.rarity || 'common',
+        stacks: Number(count) || 0,
+      };
+    })
+    .sort((a, b) => b.stacks - a.stacks || a.name.localeCompare(b.name));
 }
 
 function createPlayer(id, name, colorIndex) {
@@ -1560,6 +1683,7 @@ function beginUpgradePhase(room) {
       totalLevels: SKI_LEVEL_COUNT,
       options,
       score: Math.floor(player.score || 0),
+      currentUpgrades: getPlayerUpgradeSummary(player),
       secondsLeft: SKI_UPGRADE_PHASE_SECONDS,
     });
   }
@@ -1602,6 +1726,7 @@ function publishUpgradeStatus(room) {
         totalLevels: SKI_LEVEL_COUNT,
         options,
         score: Math.floor(player.score || 0),
+        currentUpgrades: getPlayerUpgradeSummary(player),
         secondsLeft,
       });
     }
@@ -1657,6 +1782,7 @@ function finalizeUpgradePhase(room) {
       type: 'game:upgrade-picked',
       upgradeId: autoPick.id,
       upgradeName: autoPick.name,
+      currentUpgrades: getPlayerUpgradeSummary(player),
       auto: true,
     });
   }
@@ -1975,8 +2101,13 @@ function skiTick(roomId) {
   }
 
   if (ski.levelTick >= SKI_LEVEL_DURATION_TICKS && ski.levelNumber < SKI_LEVEL_COUNT) {
-    beginUpgradePhase(room);
-    return;
+    ski.levelNumber += 1;
+    ski.levelTick = 0;
+    broadcastToRoom(room.id, {
+      type: 'game:ski-level-start',
+      levelNumber: ski.levelNumber,
+      totalLevels: SKI_LEVEL_COUNT,
+    });
   }
 
   // Game over: time's up
@@ -2009,6 +2140,7 @@ function skiTick(roomId) {
       spriteUrl: player.spriteUrl,
       aimDx: player.aimDx || 0,
       aimDy: player.aimDy || 0,
+      runUpgrades: getPlayerUpgradeSummary(player),
     };
   }
 
@@ -2043,6 +2175,7 @@ function endSkiGame(room) {
       for (const player of Object.values(room.game.players)) {
         if (player.id.endsWith('-test')) continue;
         await store.recordRun(player.name, player.score || 0);
+        await sendShopStateToPlayer(room, player);
       }
     })
     .catch(error => {
@@ -2118,6 +2251,7 @@ wss.on('connection', (ws, req) => {
         rooms.set(roomId, {
           id: roomId,
           participants: new Map(),
+          captainId: null,
           pendingDisconnects: new Map(),
           spriteUrls: {},  // stored at room level so they survive game start
           game: null,
@@ -2144,6 +2278,7 @@ wss.on('connection', (ws, req) => {
         try { prior.close(4000, 'Replaced by newer connection'); } catch {}
       }
       room.participants.set(id, ws);
+      refreshCaptain(room);
 
       // If game exists, add player to it (or re-add on reconnect)
       let joinedAsNewRacer = false;
@@ -2209,8 +2344,19 @@ wss.on('connection', (ws, req) => {
         roomId,
         role,
         players: playerList,
+        captainId: room.captainId || null,
+        canControlGame: role === 'host' || id === room.captainId,
         gamePhase: room.game?.phase || 'lobby',
       }));
+
+      if (role !== 'host' && room.game?.gameMode === 'ski' && room.game?.phase === 'game_over') {
+        const player = room.game.players[id];
+        if (player) {
+          sendShopStateToPlayer(room, player).catch(error => {
+            console.warn('[ROGUE] Failed to send shop on join:', error?.message || error);
+          });
+        }
+      }
 
       // Send current level + state to mid-game joiners so they can start playing
       if (room.game && room.game.level && room.game.phase !== 'lobby') {
@@ -2261,8 +2407,9 @@ wss.on('connection', (ws, req) => {
     switch (type) {
       // ── Host starts game ──
       case 'game:start': {
-        if (user.role !== 'host') {
-          ws.send(JSON.stringify({ type: 'error', error: 'Only host can start' }));
+        const canControlGame = user.role === 'host' || user.id === room.captainId;
+        if (!canControlGame) {
+          ws.send(JSON.stringify({ type: 'error', error: 'Only host or lead player can start' }));
           break;
         }
         if (room.game && room.game.phase !== 'lobby' && room.game.phase !== 'game_over') {
@@ -2471,6 +2618,7 @@ wss.on('connection', (ws, req) => {
           type: 'game:upgrade-picked',
           upgradeId: selected.id,
           upgradeName: selected.name,
+          currentUpgrades: getPlayerUpgradeSummary(player),
           auto: false,
         }));
         publishUpgradeStatus(room);
@@ -2491,12 +2639,37 @@ wss.on('connection', (ws, req) => {
 
       // ── Host requests next game ──
       case 'game:restart': {
-        if (user.role !== 'host') break;
+        const canControlGame = user.role === 'host' || user.id === room.captainId;
+        if (!canControlGame) break;
         if (room.game) {
           if (room.gameInterval) clearInterval(room.gameInterval);
           room.game = null;
         }
         broadcastToRoom(room.id, { type: 'game:lobby' });
+        break;
+      }
+
+      case 'game:shop-buy': {
+        if (!room.game || room.game.gameMode !== 'ski' || room.game.phase !== 'game_over') break;
+        const player = room.game.players[user.id] || room.game.players[`${user.id}-test`];
+        if (!player || player.id.endsWith('-test')) break;
+        const upgradeId = String(message.upgradeId || '').trim();
+        if (!upgradeId) break;
+        try {
+          const store = await playerProgressStorePromise;
+          const result = await store.purchaseUpgrade(player.name, upgradeId);
+          if (!result.ok) {
+            ws.send(JSON.stringify({ type: 'error', error: `Upgrade purchase failed: ${result.reason}` }));
+            await sendShopStateToPlayer(room, player);
+            break;
+          }
+          player.persistentUnlocks = result.profile.unlockedUpgradeIds || [];
+          recalcPlayerRogueMods(player);
+          await sendShopStateToPlayer(room, player);
+        } catch (error) {
+          ws.send(JSON.stringify({ type: 'error', error: 'Upgrade purchase failed' }));
+          console.warn('[ROGUE] Failed purchase:', error?.message || error);
+        }
         break;
       }
 
@@ -2534,6 +2707,7 @@ wss.on('connection', (ws, req) => {
         removePlayerFromGame(room, user.id, 'leave');
         // Remove from participants
         room.participants.delete(user.id);
+        refreshCaptain(room);
         // Broadcast to host
         broadcastToRoom(room.id, { type: 'player:left', playerId: user.id, playerName: user.username });
         console.log(`${user.username} left room ${user.roomId} voluntarily`);
@@ -2559,6 +2733,7 @@ wss.on('connection', (ws, req) => {
     }
 
     room.participants.delete(user.id);
+    refreshCaptain(room);
     scheduleDisconnectRemoval(room, user);
     console.log(`${user.username} disconnected from room ${user.roomId}; waiting ${DISCONNECT_GRACE_MS}ms before removal`);
     cleanupRoom(user.roomId);
