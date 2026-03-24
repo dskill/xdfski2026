@@ -221,7 +221,7 @@ Style: 16-bit retro pixel art, bright colors, clean outlines, solid pure white (
 Output ONLY the sprite sheet image, no text.`;
 
     const geminiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image-preview:generateContent?key=${GEMINI_KEY}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-pro-image-preview:generateContent?key=${GEMINI_KEY}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -931,8 +931,10 @@ const requestHandler = async (req, res) => {
 
   // Generate sprite via Gemini
   if (url.pathname === '/api/generate-sprite' && req.method === 'POST') {
+    console.log('[SPRITE] Endpoint hit');
     const GEMINI_KEY = process.env.GEMINI_API_KEY;
     if (!GEMINI_KEY) {
+      console.error('[SPRITE] No GEMINI_API_KEY configured');
       res.writeHead(500, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'GEMINI_API_KEY not configured' }));
       return;
@@ -959,16 +961,18 @@ const requestHandler = async (req, res) => {
 
         const trickMove = (trickDescription && trickDescription.trim()) ? trickDescription.trim() : 'a wild celebratory pose with arms raised';
 
-        let prompt = `You are an UNHINGED pixel art character designer. Transform this selfie into the WILDEST, most CREATIVE ski character you can imagine. Go absolutely nuts with the interpretation.
+        let prompt = `Transform this selfie into a pixel art ski character. PRESERVE THE PERSON'S LIKENESS — their skin tone, hair color/style, facial features, glasses if worn, and any distinctive traits must be recognizable. It should look like THEM.
 
-USE THE PHOTO AS LOOSE INSPIRATION — capture the vibe, energy, and general look, but feel free to turn them into: a skeleton shredding powder, a robot with jet-ski boots, an emoji come to life, a food item on skis, a superhero, a pirate, a dragon in ski goggles, a sentient pizza slice, whatever fits the person's energy. BE CREATIVE. Be funny. Be unexpected. But they MUST be on skis.
+IMPORTANT: The face must be FULLY VISIBLE and UNCOVERED in every frame. Do NOT add ski goggles, masks, scarves over the face, helmets with visors, or anything that obscures their features. NO GOGGLES EVER — not on the face, not on the forehead, not pushed up. We need to clearly see who this person is. Regular glasses are fine if they wear them in the photo.
+
+Then dress them up in a fun costume or character outfit for skiing. If clothing/style hints are provided below, use those. Otherwise, put them in a colorful ski jacket and pants. The character must be HUMAN and look like the person in the photo — do NOT turn them into a skeleton, skull, robot, alien, animal, or any non-human creature. Keep the FACE and LIKENESS true to the photo.
 
 Create a horizontal sprite sheet with exactly 4 frames, each 64x64 pixels (total image: 256x64).
 The character FACES THE VIEWER (front-facing) — we see their face, chest, and the front of their skis.
 
-Frame 1 (leftmost): Skiing straight toward the viewer — skis parallel, body facing forward
-Frame 2: Skiing to THEIR LEFT (viewer's right) — body and skis angled left, leaning into the turn
-Frame 3: Skiing to THEIR RIGHT (viewer's left) — body and skis angled right, leaning into the turn
+Frame 1 (leftmost): Skiing straight toward the viewer — skis parallel, body centered, facing forward
+Frame 2: Turning RIGHT — the character's body and skis are angled toward the RIGHT side of the image. Skis point to the right, body leans right.
+Frame 3: Turning LEFT — the character's body and skis are angled toward the LEFT side of the image. Skis point to the left, body leans left. This should be a mirror of Frame 2.
 Frame 4 (rightmost): TRICK POSE — the character doing "${trickMove}" while airborne on skis. This should be dramatic and expressive!
 
 CRITICAL: The character must ALWAYS face the viewer (we see their face in every frame). They are skiing TOWARD the camera. Do NOT show the character's back.
@@ -979,20 +983,22 @@ Output ONLY the sprite sheet image, no text.`;
           prompt += `\nClothing/style hints: ${clothingDescription.trim()}`;
         }
 
+        console.log('[SPRITE] Generating sprite for', playerId, '| selfie mimeType:', mimeType, '| base64 length:', base64Data.length);
+
         const geminiRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image-preview:generateContent?key=${GEMINI_KEY}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-pro-image-preview:generateContent?key=${GEMINI_KEY}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               contents: [{
                 parts: [
-                  { text: prompt },
                   { inlineData: { mimeType, data: base64Data } },
+                  { text: prompt },
                 ],
               }],
               generationConfig: {
-                responseModalities: ['IMAGE'],
+                responseModalities: ['TEXT', 'IMAGE'],
                 imageConfig: { imageSize: '512px' },
               },
             }),

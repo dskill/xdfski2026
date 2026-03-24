@@ -6,9 +6,10 @@ import type { SkiState } from '../../rendering/skiRenderer';
 interface Props {
   skiState: SkiState | null;
   phase: string;
+  fillMode?: 'contain' | 'cover';
 }
 
-export default function SkiCanvas({ skiState, phase }: Props) {
+export default function SkiCanvas({ skiState, phase, fillMode = 'contain' }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const skiStateRef = useRef(skiState);
   const phaseRef = useRef(phase);
@@ -37,7 +38,7 @@ export default function SkiCanvas({ skiState, phase }: Props) {
       ref={canvasRef}
       width={CANVAS_WIDTH}
       height={CANVAS_HEIGHT}
-      className="w-full h-full object-contain"
+      className={`w-full h-full ${fillMode === 'cover' ? 'object-cover' : 'object-contain'}`}
     />
   );
 }

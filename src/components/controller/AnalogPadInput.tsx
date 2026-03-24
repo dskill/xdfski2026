@@ -32,60 +32,75 @@ export default function AnalogPadInput({ onInput }: Props) {
     onInputRef.current(x, y, mag / 120);
   }, []);
 
-  const onTouchStart = useCallback((e: React.TouchEvent) => {
-    e.preventDefault();
-    // Only claim a touch if we don't already have one
-    if (dragRef.current) return;
-    const rect = getRect();
-    if (!rect) return;
-    // Claim the first new touch that started in our area
-    for (let i = 0; i < e.changedTouches.length; i++) {
-      const t = e.changedTouches[i];
-      const state: DragState = {
-        touchId: t.identifier,
-        startX: t.clientX - rect.left,
-        startY: t.clientY - rect.top,
-        currentX: t.clientX - rect.left,
-        currentY: t.clientY - rect.top,
-      };
-      dragRef.current = state;
-      setDrag(state);
-      onInputRef.current(0, 0, 0);
-      break;
-    }
-  }, []);
+  // Register touch listeners with { passive: false } to allow preventDefault
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
 
-  const onTouchMove = useCallback((e: React.TouchEvent) => {
-    e.preventDefault();
-    const prev = dragRef.current;
-    if (!prev) return;
-    const rect = getRect();
-    if (!rect) return;
-    for (let i = 0; i < e.changedTouches.length; i++) {
-      const t = e.changedTouches[i];
-      if (t.identifier !== prev.touchId) continue;
-      const cx = t.clientX - rect.left;
-      const cy = t.clientY - rect.top;
-      report(cx, cy, prev.startX, prev.startY);
-      const next = { ...prev, currentX: cx, currentY: cy };
-      dragRef.current = next;
-      setDrag(next);
-      break;
-    }
+    const onTouchStart = (e: TouchEvent) => {
+      e.preventDefault();
+      if (dragRef.current) return;
+      const rect = getRect();
+      if (!rect) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        const state: DragState = {
+          touchId: t.identifier,
+          startX: t.clientX - rect.left,
+          startY: t.clientY - rect.top,
+          currentX: t.clientX - rect.left,
+          currentY: t.clientY - rect.top,
+        };
+        dragRef.current = state;
+        setDrag(state);
+        onInputRef.current(0, 0, 0);
+        break;
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      e.preventDefault();
+      const prev = dragRef.current;
+      if (!prev) return;
+      const rect = getRect();
+      if (!rect) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.identifier !== prev.touchId) continue;
+        const cx = t.clientX - rect.left;
+        const cy = t.clientY - rect.top;
+        report(cx, cy, prev.startX, prev.startY);
+        const next = { ...prev, currentX: cx, currentY: cy };
+        dragRef.current = next;
+        setDrag(next);
+        break;
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      e.preventDefault();
+      const prev = dragRef.current;
+      if (!prev) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier !== prev.touchId) continue;
+        onInputRef.current(0, 0, 0);
+        dragRef.current = null;
+        setDrag(null);
+        break;
+      }
+    };
+
+    el.addEventListener('touchstart', onTouchStart, { passive: false });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: false });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: false });
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+    };
   }, [report]);
-
-  const onTouchEnd = useCallback((e: React.TouchEvent) => {
-    e.preventDefault();
-    const prev = dragRef.current;
-    if (!prev) return;
-    for (let i = 0; i < e.changedTouches.length; i++) {
-      if (e.changedTouches[i].identifier !== prev.touchId) continue;
-      onInputRef.current(0, 0, 0);
-      dragRef.current = null;
-      setDrag(null);
-      break;
-    }
-  }, []);
 
   // Mouse fallback (desktop testing)
   const onMouseDown = useCallback((e: React.MouseEvent) => {
@@ -147,15 +162,12 @@ export default function AnalogPadInput({ onInput }: Props) {
       ref={containerRef}
       className="w-full h-full relative touch-none select-none"
       style={{
-        background: 'linear-gradient(180deg, rgba(0,0,0,0.15) 0%, rgba(0,0,0,0.25) 100%)',
-        border: '3px solid rgba(255,255,255,0.15)',
+        background: 'linear-gradient(180deg, rgba(0,0,0,0.08) 0%, rgba(0,0,0,0.18) 100%)',
+        border: '2px solid rgba(255,255,255,0.2)',
         borderRadius: '4px',
         imageRendering: 'pixelated',
+        backdropFilter: 'blur(1px)',
       }}
-      onTouchStart={onTouchStart}
-      onTouchMove={onTouchMove}
-      onTouchEnd={onTouchEnd}
-      onTouchCancel={onTouchEnd}
       onMouseDown={onMouseDown}
     >
       {/* Retro D-pad guide */}

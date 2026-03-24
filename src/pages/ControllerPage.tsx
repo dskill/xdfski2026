@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useWebSocket } from '../network/useWebSocket';
 import AnalogPadInput from '../components/controller/AnalogPadInput';
+import SkiCanvas from '../components/host/SkiCanvas';
 import { generateSprite } from '../sprites/api';
+import type { SkiState } from '../rendering/skiRenderer';
 
 const RETRO = "'Press Start 2P', monospace";
 
@@ -35,6 +37,7 @@ export default function ControllerPage({ roomCode }: Props) {
   const [skiScore, setSkiScore] = useState(0);
   const [skiAlive, setSkiAlive] = useState(true);
   const [skiWipeout, setSkiWipeout] = useState(0);
+  const [skiState, setSkiState] = useState<SkiState | null>(null);
   const [upgradeOptions, setUpgradeOptions] = useState<UpgradeOption[]>([]);
   const [upgradeDeadline, setUpgradeDeadline] = useState(0);
   const [pickedUpgradeId, setPickedUpgradeId] = useState<string | null>(null);
@@ -114,6 +117,7 @@ export default function ControllerPage({ roomCode }: Props) {
         setSkiAlive(true);
         setSkiScore(0);
         setSkiWipeout(0);
+        setSkiState(null);
         setUpgradeOptions([]);
         setPickedUpgradeId(null);
         setActiveUpgrades([]);
@@ -156,6 +160,7 @@ export default function ControllerPage({ roomCode }: Props) {
       }),
       addHandler('game:ski-state', (msg) => {
         if (status === 'waiting') setStatus('playing');
+        setSkiState(msg as unknown as SkiState);
         const players = msg.players as Record<string, { alive: boolean; score: number; wipeoutTimer: number }>;
         const pid = playerIdRef.current;
         if (pid && players[pid]) {
@@ -183,6 +188,7 @@ export default function ControllerPage({ roomCode }: Props) {
         setStatus('waiting');
         setSkiAlive(true);
         setSkiScore(0);
+        setSkiState(null);
         setUpgradeOptions([]);
         setPickedUpgradeId(null);
         setActiveUpgrades([]);
@@ -240,8 +246,17 @@ export default function ControllerPage({ roomCode }: Props) {
     return '#d1d5db';
   };
 
+  const isActivePlay = status === 'playing' || status === 'eliminated';
+  const portraitViewportStyle = {
+    width: '100vw',
+    height: '100vh',
+  };
+
   return (
-    <div className="flex flex-col h-full safe-area-inset" style={{ fontFamily: RETRO }}>
+    <div className="fixed inset-0 overflow-hidden bg-black">
+      <div className="absolute inset-0" style={portraitViewportStyle}>
+        <div className={`flex flex-col w-full h-full safe-area-inset ${isActivePlay ? 'bg-black' : ''}`} style={{ fontFamily: RETRO }}>
+      {!isActivePlay && (
       <div className="flex items-center justify-between w-full px-3 py-1 shrink-0">
         <div className="flex items-center gap-3">
           <p className="text-cyan-400" style={{ fontSize: '10px' }}>{playerName}</p>
@@ -287,6 +302,7 @@ export default function ControllerPage({ roomCode }: Props) {
           </button>
         </div>
       </div>
+      )}
 
       {(status === 'connecting' || status === 'waiting' || status === 'game_over') && (
         <div className="flex-1 flex items-center justify-center">
@@ -443,45 +459,59 @@ export default function ControllerPage({ roomCode }: Props) {
         </div>
       )}
 
-      {(status === 'playing' || status === 'eliminated') && (
-        <div className="flex-1 flex flex-col items-center justify-center gap-2 px-2">
-          {activeUpgrades.length > 0 && (
+      {isActivePlay && (
+        <div className="fixed inset-0 z-40 bg-black overflow-hidden" style={portraitViewportStyle}>
+          <div className="absolute inset-0">
+            <div className="absolute inset-0">
+              <SkiCanvas skiState={skiState} phase={status} fillMode="cover" />
+            </div>
+
             <div
-              className="w-full max-w-sm"
+              className="absolute top-0 left-0 right-0 z-20 flex items-center justify-between gap-2 pointer-events-none"
               style={{
-                border: '2px solid rgba(34,211,238,0.25)',
-                borderRadius: '6px',
-                background: 'rgba(0,0,0,0.25)',
-                padding: '8px',
+                paddingTop: 'calc(env(safe-area-inset-top, 0px) + 8px)',
+                paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 10px)',
+                paddingRight: 'calc(env(safe-area-inset-right, 0px) + 10px)',
               }}
             >
-              <p style={{ fontSize: '7px', color: 'rgba(165,225,240,0.7)', marginBottom: '6px' }}>CURRENT BUILDS</p>
-              <div className="flex flex-wrap gap-1">
-                {activeUpgrades.map(upgrade => (
-                  <span
-                    key={upgrade.id}
-                    style={{
-                      fontSize: '7px',
-                      padding: '4px 6px',
-                      borderRadius: '4px',
-                      border: '1px solid rgba(255,255,255,0.2)',
-                      color: rarityColor(upgrade.rarity),
-                      background: 'rgba(255,255,255,0.04)',
-                    }}
-                  >
-                    {upgrade.name} x{upgrade.stacks}
-                  </span>
-                ))}
+              <div style={{ background: 'rgba(0,0,0,0.38)', border: '1px solid rgba(255,255,255,0.25)', borderRadius: '999px', padding: '4px 10px' }}>
+                <p style={{ fontSize: '9px', color: '#67e8f9' }}>{playerName}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <div style={{ background: 'rgba(0,0,0,0.38)', border: '1px solid rgba(255,255,255,0.25)', borderRadius: '999px', padding: '4px 10px' }}>
+                  <p style={{ fontSize: '10px', color: 'white' }}>{skiScore} PTS</p>
+                </div>
+                <div style={{ background: 'rgba(0,0,0,0.38)', border: '1px solid rgba(255,255,255,0.25)', borderRadius: '999px', padding: '4px 10px' }}>
+                  <p style={{ fontSize: '8px', color: 'rgba(255,255,255,0.82)' }}>LVL {levelNumber}/{totalLevels}</p>
+                </div>
               </div>
             </div>
-          )}
-          <div className="flex items-center justify-center gap-2 w-full">
-          <div style={{ width: '70vmin', height: '70vmin', maxWidth: '360px', maxHeight: '360px' }}>
-            <AnalogPadInput onInput={handleAnalog} />
-          </div>
+
+            {skiWipeout > 0 && (
+              <div className="absolute top-14 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
+                <p style={{ fontSize: '10px', color: '#fca5a5', background: 'rgba(0,0,0,0.4)', borderRadius: '6px', padding: '4px 8px' }}>
+                  WIPEOUT!
+                </p>
+              </div>
+            )}
+
+            <div
+              className="absolute z-30"
+              style={{
+                right: 'calc(env(safe-area-inset-right, 0px) + 10px)',
+                bottom: 'calc(env(safe-area-inset-bottom, 0px) + 10px)',
+                width: 'min(36vw, 260px)',
+                height: 'min(36vw, 260px)',
+                opacity: 0.9,
+              }}
+            >
+              <AnalogPadInput onInput={handleAnalog} />
+            </div>
           </div>
         </div>
       )}
+        </div>
+      </div>
     </div>
   );
 }

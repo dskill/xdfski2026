@@ -284,13 +284,74 @@ export default function HostPage({ testMode = false }: Props) {
 
   return (
     <div ref={containerRef} className="w-full h-full relative overflow-hidden bg-black">
-      <SkiCanvas skiState={skiState} phase={gamePhase} />
+      <div className="absolute inset-0 flex items-center justify-center bg-black">
+        <div
+          className="relative h-full"
+          style={{
+            width: 'min(100vw, calc(100vh * 0.5625))',
+            maxHeight: '100vh',
+          }}
+        >
+          <SkiCanvas skiState={skiState} phase={gamePhase} fillMode="cover" />
 
-      {gamePhase !== 'lobby' && (
-        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-md bg-black/45 text-cyan-200 border border-cyan-500/30">
-          <p style={{ fontSize: '10px', letterSpacing: '1px' }}>LEVEL {levelMeta.levelNumber}/{levelMeta.totalLevels}</p>
+          {gamePhase !== 'lobby' && (
+            <div className="absolute top-4 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-md bg-black/45 text-cyan-200 border border-cyan-500/30">
+              <p style={{ fontSize: '10px', letterSpacing: '1px' }}>LEVEL {levelMeta.levelNumber}/{levelMeta.totalLevels}</p>
+            </div>
+          )}
+
+          {gamePhase === 'lobby' && (
+            <LobbyOverlay
+              roomId={roomId}
+              players={players}
+              onStart={handleStart}
+            />
+          )}
+
+          {gamePhase === 'game_over' && gameOverStandings && (
+            <ScoreboardOverlay standings={gameOverStandings} onRestart={handleRestart} />
+          )}
+
+          {gamePhase === 'upgrade' && upgradeStatus && (
+            <div className="absolute inset-0 bg-black/70 flex items-center justify-center z-40">
+              <div className="bg-black/75 border border-cyan-500/40 rounded-md p-6 w-full max-w-lg mx-4">
+                <h2 className="text-cyan-300 text-xl mb-2">Level Complete</h2>
+                <p className="text-white/70 text-sm mb-4">
+                  Players are drafting upgrades ({upgradeStatus.secondsLeft}s left)
+                </p>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <p className="text-white text-sm mb-2">Picked</p>
+                    <div className="flex flex-col gap-2">
+                      {upgradeStatus.picked.map(p => (
+                        <div key={p.id} className="bg-cyan-500/10 border border-cyan-500/30 rounded px-2 py-1 text-xs text-cyan-100">
+                          {p.name}: {p.upgradeName}
+                        </div>
+                      ))}
+                      {upgradeStatus.picked.length === 0 && (
+                        <p className="text-white/40 text-xs">No picks yet</p>
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <p className="text-white text-sm mb-2">Pending</p>
+                    <div className="flex flex-col gap-2">
+                      {upgradeStatus.pending.map(p => (
+                        <div key={p.id} className="bg-white/5 border border-white/10 rounded px-2 py-1 text-xs text-white/80">
+                          {p.name}
+                        </div>
+                      ))}
+                      {upgradeStatus.pending.length === 0 && (
+                        <p className="text-emerald-300 text-xs">Everyone locked in</p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
-      )}
+      </div>
 
       {/* Fullscreen button */}
       <button
@@ -306,57 +367,6 @@ export default function HostPage({ testMode = false }: Props) {
           )}
         </svg>
       </button>
-
-      {gamePhase === 'lobby' && (
-        <LobbyOverlay
-          roomId={roomId}
-          players={players}
-          onStart={handleStart}
-        />
-      )}
-
-      {gamePhase === 'game_over' && gameOverStandings && (
-        <ScoreboardOverlay standings={gameOverStandings} onRestart={handleRestart} />
-      )}
-
-      {gamePhase === 'upgrade' && upgradeStatus && (
-        <div className="absolute inset-0 bg-black/70 flex items-center justify-center z-40">
-          <div className="bg-black/75 border border-cyan-500/40 rounded-md p-6 w-full max-w-lg mx-4">
-            <h2 className="text-cyan-300 text-xl mb-2">Level Complete</h2>
-            <p className="text-white/70 text-sm mb-4">
-              Players are drafting upgrades ({upgradeStatus.secondsLeft}s left)
-            </p>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <p className="text-white text-sm mb-2">Picked</p>
-                <div className="flex flex-col gap-2">
-                  {upgradeStatus.picked.map(p => (
-                    <div key={p.id} className="bg-cyan-500/10 border border-cyan-500/30 rounded px-2 py-1 text-xs text-cyan-100">
-                      {p.name}: {p.upgradeName}
-                    </div>
-                  ))}
-                  {upgradeStatus.picked.length === 0 && (
-                    <p className="text-white/40 text-xs">No picks yet</p>
-                  )}
-                </div>
-              </div>
-              <div>
-                <p className="text-white text-sm mb-2">Pending</p>
-                <div className="flex flex-col gap-2">
-                  {upgradeStatus.pending.map(p => (
-                    <div key={p.id} className="bg-white/5 border border-white/10 rounded px-2 py-1 text-xs text-white/80">
-                      {p.name}
-                    </div>
-                  ))}
-                  {upgradeStatus.pending.length === 0 && (
-                    <p className="text-emerald-300 text-xs">Everyone locked in</p>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       {gamePhase !== 'lobby' && roomId && (
         <JoinQRBadge roomId={roomId} />

@@ -225,9 +225,7 @@ export function renderSkiFrame(
 
   // ── Players ──
   const playerList = Object.values(players);
-  const scoreLeaderId = playerList.length > 0
-    ? [...playerList].sort((a, b) => b.score - a.score)[0].id
-    : null;
+
   for (const player of playerList) {
     const screenX = player.x;
     const screenY = player.y - cameraY;
@@ -270,9 +268,7 @@ export function renderSkiFrame(
     } else {
       drawSkier(ctx, screenX, screenY, player);
     }
-    if (player.id === scoreLeaderId) {
-      drawCrown(ctx, screenX, screenY - 58);
-    }
+
 
   }
 
@@ -363,7 +359,7 @@ export function renderSkiFrame(
   }
 }
 
-const SKIER_SCALE = 0.26; // 50% bigger than 0.175
+const SKIER_SCALE = 0.52; // 2x size for visibility
 
 function drawSkier(
   ctx: CanvasRenderingContext2D,
@@ -508,30 +504,6 @@ function drawFood(ctx: CanvasRenderingContext2D, x: number, y: number, subtype: 
   ctx.fillText('+' + 150, x, y - 18 * s);
 }
 
-function drawCrown(ctx: CanvasRenderingContext2D, x: number, y: number) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.fillStyle = 'rgba(0,0,0,0.25)';
-  ctx.beginPath();
-  ctx.ellipse(0, 10, 13, 4, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = '#facc15';
-  ctx.strokeStyle = '#b45309';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(-16, 8);
-  ctx.lineTo(-12, -6);
-  ctx.lineTo(-4, 3);
-  ctx.lineTo(0, -10);
-  ctx.lineTo(4, 3);
-  ctx.lineTo(12, -6);
-  ctx.lineTo(16, 8);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.restore();
-}
 
 function drawTree(ctx: CanvasRenderingContext2D, x: number, y: number) {
   const s = 3;
